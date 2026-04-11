@@ -216,7 +216,7 @@ export class BackroomsAmbience {
     this.footstepMaster = footstepMaster;
 
     const phoneMaster = ctx.createGain();
-    phoneMaster.gain.value = 0.052;
+    phoneMaster.gain.value = 0.11;
     phoneMaster.connect(envelope);
     this.deskPhoneRings = new DeskPhoneRingManager(ctx, phoneMaster);
 
@@ -305,7 +305,7 @@ export class BackroomsAmbience {
     fanWhine.type = "sine";
     fanWhine.frequency.value = 118;
     const fanWhineGain = ctx.createGain();
-    fanWhineGain.gain.value = 0.018;
+    fanWhineGain.gain.value = 0.009;
     fanWhine.connect(fanWhineGain);
     fanWhine.start();
 
@@ -316,7 +316,7 @@ export class BackroomsAmbience {
     const fanSum = ctx.createGain();
     fanSum.gain.value = 1;
     const fanMaster = ctx.createGain();
-    fanMaster.gain.value = 0.11;
+    fanMaster.gain.value = 0.045;
     fanSum.connect(fanMaster);
     fanMaster.connect(bus);
 

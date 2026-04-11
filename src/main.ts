@@ -36,10 +36,8 @@ const SPAWN_X = CHUNK_SIZE * 0.5;
 const SPAWN_Z = CHUNK_SIZE * 0.5;
 const SPAWN_Y = 1.62;
 
-/** Internal framebuffer scale (1 = full res). Lower = faster, slightly softer image. */
-const INTERNAL_RENDER_SCALE = 0.72;
-/** Cap device pixel ratio so 4K/Retina does not multiply cost too aggressively. */
-const MAX_PIXEL_RATIO = 1.2;
+/** Internal framebuffer scale (1 = match CSS viewport size; DPR applied separately). */
+const INTERNAL_RENDER_SCALE = 1;
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
@@ -48,7 +46,7 @@ const renderer = new THREE.WebGLRenderer({
   stencil: false,
   depth: true,
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+renderer.setPixelRatio(window.devicePixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = false;
 
@@ -65,8 +63,8 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(SPAWN_X, SPAWN_Y, SPAWN_Z);
 camera.layers.disable(1);
 
-scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.44));
-scene.add(new THREE.AmbientLight(0xfff0dc, 0.3));
+scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.52));
+scene.add(new THREE.AmbientLight(0xfff0dc, 0.38));
 
 async function bootstrap(): Promise<void> {
   let wallArtTextures: THREE.Texture[] = [];
@@ -77,7 +75,10 @@ async function bootstrap(): Promise<void> {
   }
 
   const mats = createBackroomsMaterials(wallArtTextures);
-  /** Radius 2, Manhattan 2 → fewer sectors than cap 3; less geometry / mirrors loaded at once. */
+  /**
+   * Radius 2, Manhattan 2 — diamond of ~13 sectors so adjacent rings load before you reach them
+   * (smoother than radius 1, cheaper than a full 5×5 square).
+   */
   const world = new ChunkWorld(scene, mats, 2, 2);
 
 const player = new PlayerController(camera, canvas);

@@ -209,6 +209,8 @@ export function appendChunkFurniture(
   S: number,
   obstacleBoxes: ObstacleBox[],
   seed: number,
+  /** Interior pillars/partitions only — sofas sit flush on perimeter walls, so padded checks must not use wall/trim AABBs. */
+  interiorObstacleBoxes: ObstacleBox[],
 ): number[] {
   const ox = _cx * S;
   const oz = _cz * S;
@@ -220,12 +222,20 @@ export function appendChunkFurniture(
   thoughtProbes.length = 0;
 
   const obstacles2d = obstacleBoxes.map(boxXZ);
+  const interiorObstacles2d = interiorObstacleBoxes.map(boxXZ);
   const placed: Aabb2[] = [];
 
   const wallObstacles = obstacles2d;
 
   function hitsWalls(a: Aabb2, pad: number): boolean {
     for (const w of wallObstacles) {
+      if (overlaps2D(a, w, pad)) return true;
+    }
+    return false;
+  }
+
+  function hitsInteriorObstacles(a: Aabb2, pad: number): boolean {
+    for (const w of interiorObstacles2d) {
       if (overlaps2D(a, w, pad)) return true;
     }
     return false;
@@ -244,6 +254,23 @@ export function appendChunkFurniture(
     if (inCenterSpawnClear(a, S)) return false;
     if (hitsWalls(a, pad)) return false;
     if (hitsFurniture(a, pad)) return false;
+    return true;
+  }
+
+  /** Perimeter-wall sofas: skip perimeter wall/trim in padded overlap (they are meant to touch the wall). */
+  function canPlaceSofa(a: Aabb2, pad = FURN_PAD + 0.05): boolean {
+    /** Sofas sit flush on outer walls (≈ WALL_T inset); do not use interior furniture margin (0.45). */
+    const edgeEps = 0.02;
+    if (
+      a.minX < -edgeEps ||
+      a.maxX > S + edgeEps ||
+      a.minZ < -edgeEps ||
+      a.maxZ > S + edgeEps
+    )
+      return false;
+    if (inCenterSpawnClear(a, S)) return false;
+    if (hitsInteriorObstacles(a, pad)) return false;
+    if (hitsFurniture(a, FURN_PAD)) return false;
     return true;
   }
 
@@ -267,12 +294,12 @@ export function appendChunkFurniture(
   // --- Sofas along perimeter walls: always 1–2 per chunk when a valid slot exists ---
   const sofaWant = 1 + (rnd() < 0.38 ? 1 : 0);
   for (let sofaN = 0; sofaN < sofaWant; sofaN++) {
-    const sofaW = 1.85 + rnd() * 0.35;
-    const sofaD = 0.88;
-    const sofaH = 0.78;
-    const seatY = 0.38;
-    const backH = 0.42;
-    const backT = 0.18;
+    const sofaW = 2.31 + rnd() * 0.44;
+    const sofaD = 1.1;
+    const sofaH = 0.98;
+    const seatY = 0.475;
+    const backH = 0.525;
+    const backT = 0.225;
 
     const alongList = sofaAlongCandidates(sofaW, S);
     if (alongList.length === 0) continue;
@@ -288,7 +315,7 @@ export function appendChunkFurniture(
       for (const along of candidates) {
         const a = sofaAabbForWall(wallPick, along, sofaW, sofaD, S);
         if (!a) continue;
-        if (!canPlaceFurniture(a, FURN_PAD + 0.05)) continue;
+        if (!canPlaceSofa(a)) continue;
         register(a, 0, sofaH);
         pushSofaGeoms(fabricGeoms, a, wallPick, seatY, backH, backT);
         const scx = (a.minX + a.maxX) / 2;
@@ -297,7 +324,7 @@ export function appendChunkFurniture(
           kind: "sofa",
           seed: (seed ^ (sofaN + 1) * 0x9e3779b1) >>> 0,
           x: ox + scx,
-          y: 0.52,
+          y: 0.65,
           z: oz + scz,
         });
         placedSofa = true;

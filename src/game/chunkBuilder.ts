@@ -259,8 +259,6 @@ function horrorFlickerFactor(timeSec: number, seed: number): number {
 }
 
 type CeilingHorrorFlicker = {
-  light: THREE.PointLight;
-  intensityMax: number;
   panelMat: THREE.MeshStandardMaterial;
   emitLo: number;
   emitHi: number;
@@ -273,20 +271,6 @@ function makeDeadPanelMaterial(mats: BackroomsMaterials): THREE.MeshStandardMate
   m.emissive = new THREE.Color("#2a261c");
   m.emissiveIntensity = 0.035;
   return m;
-}
-
-function addPointLightAt(
-  group: THREE.Group,
-  px: number,
-  py: number,
-  pz: number,
-  intensity: number,
-  distance: number,
-): THREE.PointLight {
-  const L = new THREE.PointLight(0xfff2dc, intensity, distance, 2);
-  L.position.set(px, py, pz);
-  group.add(L);
-  return L;
 }
 
 function ceilingCellSize(): number {
@@ -375,7 +359,7 @@ function addTiledCeiling(
   group.add(new THREE.Mesh(merged ?? new THREE.BufferGeometry(), tileMat));
 }
 
-/** `dark` = dead fixtures (no PointLight). Lit kinds use real lights + matching panel glow. */
+/** `dark` = dead fixtures. Lit kinds use emissive ceiling panels only (no PointLights). */
 export type CeilingLightKind = "dark" | "steady" | "single_dim" | "horror";
 
 export function getCeilingLightKind(cx: number, cz: number): CeilingLightKind {
@@ -400,7 +384,6 @@ function addCeilingLighting(
 ): void {
   const sq = squareLightPanelSize();
   const yLight = WALL_HEIGHT - 0.026;
-  const yBulb = WALL_HEIGHT - 0.38;
   const lightH = 0.028;
   const kind = getCeilingLightKind(cx, cz);
   const centers = ceilingLightSquareCenters();
@@ -428,9 +411,13 @@ function addCeilingLighting(
 
   if (kind === "steady") {
     const litIdx = PRIMARY_CEILING_LIGHT_INDEX;
-    const lit = centers[litIdx]!;
     const dead = makeDeadPanelMaterial(mats);
     pushDisposeMaterial(group, dead);
+    const litMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
+    litMat.emissive = new THREE.Color("#fff6dc");
+    litMat.color = new THREE.Color("#fffef4");
+    litMat.emissiveIntensity = 1.75;
+    pushDisposeMaterial(group, litMat);
     addEightDeadOneLitPanel(
       group,
       centers,
@@ -439,22 +426,20 @@ function addCeilingLighting(
       yLight,
       lightH,
       dead,
-      mats.lightPanel as THREE.MeshStandardMaterial,
+      litMat,
       false,
     );
-    addPointLightAt(group, lit.px, yBulb, lit.pz, 52, 24);
     return;
   }
 
   if (kind === "single_dim") {
     const idx = Math.abs(seed ^ (cx * 31 + cz * 17)) % centers.length;
-    const lit = centers[idx]!;
     const dead = makeDeadPanelMaterial(mats);
     pushDisposeMaterial(group, dead);
     const oneMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
-    oneMat.emissiveIntensity = 0.55;
-    oneMat.emissive = new THREE.Color("#f0dcb0");
-    oneMat.color = new THREE.Color("#c4b090");
+    oneMat.emissiveIntensity = 0.78;
+    oneMat.emissive = new THREE.Color("#f2e2c0");
+    oneMat.color = new THREE.Color("#d2c4a8");
     pushDisposeMaterial(group, oneMat);
     addEightDeadOneLitPanel(
       group,
@@ -467,12 +452,10 @@ function addCeilingLighting(
       oneMat,
       false,
     );
-    addPointLightAt(group, lit.px, yBulb, lit.pz, 16, 14);
     return;
   }
 
   const litIdx = PRIMARY_CEILING_LIGHT_INDEX;
-  const lit = centers[litIdx]!;
   const dead = makeDeadPanelMaterial(mats);
   pushDisposeMaterial(group, dead);
   const panelMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
@@ -490,14 +473,10 @@ function addCeilingLighting(
     false,
   );
 
-  const intensityMax = 56;
-  const light = addPointLightAt(group, lit.px, yBulb, lit.pz, 0, 26);
   group.userData.ceilingHorrorFlicker = {
-    light,
-    intensityMax,
     panelMat,
     emitLo: 0.03,
-    emitHi: 1.22,
+    emitHi: 1.35,
     seed,
   } satisfies CeilingHorrorFlicker;
   updateCeilingLightAnimations(group, 0);
@@ -510,7 +489,6 @@ export function updateCeilingLightAnimations(
   const h = group.userData.ceilingHorrorFlicker as CeilingHorrorFlicker | undefined;
   if (!h) return;
   const f = horrorFlickerFactor(timeSec, h.seed);
-  h.light.intensity = h.intensityMax * f;
   h.panelMat.emissiveIntensity = h.emitLo + f * (h.emitHi - h.emitLo);
 }
 
@@ -572,6 +550,7 @@ export function buildChunkGroup(
     CHUNK_SIZE,
     chunkObstacleBoxesLocal(cx, cz),
     hash2(cx, cz),
+    interiorBoxes(cx, cz),
   );
   group.userData.collisionAABBs = [...baseColl, ...furnColl];
 
