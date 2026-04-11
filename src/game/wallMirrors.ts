@@ -3,6 +3,7 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import type { BackroomsMaterials } from "./materials";
 import type { ThoughtProbe } from "./thoughtOverlay";
 import { HAZMAT_REFLECTION_LAYER } from "./hazmatReflection";
+import { wrapMirrorReflectorForPerf } from "./mirrorReflectorPerf";
 import {
   pickWallPreferSparse,
   sampleAlongWallHang,
@@ -192,6 +193,7 @@ export function appendWallMirrors(
     reflector.layers.enable(0);
     reflector.camera.layers.enable(0);
     reflector.camera.layers.enable(HAZMAT_REFLECTION_LAYER);
+    wrapMirrorReflectorForPerf(reflector, (seed ^ (m + 1) * 0x85ebca6b) >>> 0);
 
     const frameRoot = new THREE.Group();
     if (shape === "rect" && made.rectWH) {

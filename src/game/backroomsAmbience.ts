@@ -1,7 +1,7 @@
 /**
  * Procedural “empty office” ambience: fluorescent-style hum, damp HVAC air,
- * faint electrical hiss, and irregular light-ballast dips. Web Audio requires
- * a user gesture — start after pointer lock.
+ * faint electrical hiss, soft ceiling-fan air wash, and irregular light-ballast dips.
+ * Web Audio requires a user gesture — start after pointer lock.
  */
 
 import * as THREE from "three";
@@ -25,13 +25,13 @@ function createDampedNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffe
   let leak = 0;
   for (let i = 0; i < n; i++) {
     const w = Math.random() * 2 - 1;
-    leak = leak * 0.96 + w * 0.035;
-    d[i] = Math.max(-1, Math.min(1, leak * 2.2));
+    leak = leak * 0.968 + w * 0.028;
+    d[i] = Math.max(-1, Math.min(1, leak * 1.85));
   }
   return buf;
 }
 
-/** Harsher, air-moving noise for ceiling-fan whirr (looped). */
+/** Soft, low-frequency air wash for ceiling-fan loop (smooth, not harsh HVAC). */
 function createFanNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
   const n = Math.ceil(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(1, n, ctx.sampleRate);
@@ -39,8 +39,8 @@ function createFanNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
   let leak = 0;
   for (let i = 0; i < n; i++) {
     const w = Math.random() * 2 - 1;
-    leak = leak * 0.88 + w * 0.11;
-    d[i] = Math.max(-1, Math.min(1, leak * 2.85));
+    leak = leak * 0.94 + w * 0.048;
+    d[i] = Math.max(-1, Math.min(1, leak * 1.55));
   }
   return buf;
 }
@@ -176,9 +176,8 @@ export class BackroomsAmbience {
   updateDeskPhones(
     phones: readonly DeskPhoneRecord[],
     camera: THREE.Camera,
-    timeSec: number,
   ): void {
-    this.deskPhoneRings?.update(phones, camera, timeSec);
+    this.deskPhoneRings?.update(phones, camera);
   }
 
   /** Fade out and suspend (optional; pointer unlock no longer calls this by default). */
@@ -230,16 +229,16 @@ export class BackroomsAmbience {
     const humMix = ctx.createGain();
     humMix.gain.value = 1;
     this.humGain = ctx.createGain();
-    this.humGain.gain.value = 0.058;
+    this.humGain.gain.value = 0.054;
     humMix.connect(this.humGain);
     this.humGain.connect(bus);
 
     const partials: { f: number; w: number }[] = [
-      { f: 60, w: 0.38 },
+      { f: 60, w: 0.55 },
       { f: 120, w: 1 },
-      { f: 180, w: 0.48 },
-      { f: 240, w: 0.22 },
-      { f: 300, w: 0.09 },
+      { f: 180, w: 0.4 },
+      { f: 240, w: 0.12 },
+      { f: 300, w: 0.04 },
     ];
 
     for (const p of partials) {
@@ -264,17 +263,17 @@ export class BackroomsAmbience {
 
     const airLp = ctx.createBiquadFilter();
     airLp.type = "lowpass";
-    airLp.frequency.value = 380;
-    airLp.Q.value = 0.65;
+    airLp.frequency.value = 265;
+    airLp.Q.value = 0.58;
     const airGain = ctx.createGain();
-    airGain.gain.value = 0.05;
+    airGain.gain.value = 0.056;
 
     const hissHp = ctx.createBiquadFilter();
     hissHp.type = "highpass";
-    hissHp.frequency.value = 2400;
-    hissHp.Q.value = 0.55;
+    hissHp.frequency.value = 3400;
+    hissHp.Q.value = 0.5;
     const hissGain = ctx.createGain();
-    hissGain.gain.value = 0.024;
+    hissGain.gain.value = 0.012;
 
     ns.connect(airLp);
     airLp.connect(airGain);
@@ -293,19 +292,19 @@ export class BackroomsAmbience {
 
     const fanBp = ctx.createBiquadFilter();
     fanBp.type = "bandpass";
-    fanBp.frequency.value = 380;
-    fanBp.Q.value = 0.72;
+    fanBp.frequency.value = 215;
+    fanBp.Q.value = 0.42;
 
     const fanLp = ctx.createBiquadFilter();
     fanLp.type = "lowpass";
-    fanLp.frequency.value = 3200;
-    fanLp.Q.value = 0.62;
+    fanLp.frequency.value = 1100;
+    fanLp.Q.value = 0.55;
 
     const fanWhine = ctx.createOscillator();
     fanWhine.type = "sine";
-    fanWhine.frequency.value = 118;
+    fanWhine.frequency.value = 86;
     const fanWhineGain = ctx.createGain();
-    fanWhineGain.gain.value = 0.009;
+    fanWhineGain.gain.value = 0.0025;
     fanWhine.connect(fanWhineGain);
     fanWhine.start();
 
@@ -316,7 +315,7 @@ export class BackroomsAmbience {
     const fanSum = ctx.createGain();
     fanSum.gain.value = 1;
     const fanMaster = ctx.createGain();
-    fanMaster.gain.value = 0.045;
+    fanMaster.gain.value = 0.026;
     fanSum.connect(fanMaster);
     fanMaster.connect(bus);
 
@@ -398,9 +397,9 @@ export class BackroomsAmbience {
     const flicker = window.setInterval(() => {
       if (!this.humGain) return;
       const t = ctx.currentTime;
-      const base = 0.046;
-      const dip = base * (0.58 + Math.random() * 0.55);
-      this.humGain.gain.setTargetAtTime(dip, t, 0.14);
+      const base = 0.054;
+      const dip = base * (0.66 + Math.random() * 0.32);
+      this.humGain.gain.setTargetAtTime(dip, t, 0.18);
     }, 2200 + Math.random() * 3200);
     this.intervals.push(flicker);
 
@@ -408,7 +407,7 @@ export class BackroomsAmbience {
       const o = this.wobbleTarget;
       if (!o) return;
       const t = ctx.currentTime;
-      o.detune.linearRampToValueAtTime((Math.random() - 0.5) * 28, t + 2.2);
+      o.detune.linearRampToValueAtTime((Math.random() - 0.5) * 16, t + 2.4);
     }, 4500 + Math.random() * 2500);
     this.intervals.push(wobble);
   }

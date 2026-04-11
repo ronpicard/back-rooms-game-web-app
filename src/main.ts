@@ -10,6 +10,7 @@ import {
 } from "./game/hazmatReflection";
 import { loadWallArtTextures } from "./game/loadWallArt";
 import { ThoughtOverlay } from "./game/thoughtOverlay";
+import { incrementMirrorRenderGen } from "./game/mirrorReflectorPerf";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#c")!;
 const hudEscHintEl = document.querySelector<HTMLParagraphElement>("#hud-esc-hint")!;
@@ -259,11 +260,7 @@ function tick(): void {
     clock.getDelta();
     world.syncFrameDerivedCaches();
     world.updateCeilingAnimations(performance.now() * 0.001);
-    ambience.updateDeskPhones(
-      world.getDeskPhoneRecords(),
-      camera,
-      performance.now() * 0.001,
-    );
+    ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
     ambience.updateCeilingFanProximity(
       world.getCeilingFanWorldPositions(),
       camera.position.x,
@@ -282,6 +279,7 @@ function tick(): void {
       false,
     );
     renderer.render(scene, camera);
+    incrementMirrorRenderGen();
     requestAnimationFrame(tick);
     return;
   }
@@ -309,11 +307,7 @@ function tick(): void {
 
   updateSettingsCoordsLine();
 
-  ambience.updateDeskPhones(
-    world.getDeskPhoneRecords(),
-    camera,
-    performance.now() * 0.001,
-  );
+  ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
   ambience.updateCeilingFanProximity(
     world.getCeilingFanWorldPositions(),
     camera.position.x,
@@ -334,6 +328,7 @@ function tick(): void {
   );
 
   renderer.render(scene, camera);
+  incrementMirrorRenderGen();
   requestAnimationFrame(tick);
 }
 

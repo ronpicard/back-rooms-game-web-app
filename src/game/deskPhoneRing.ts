@@ -9,27 +9,9 @@ export type DeskPhoneRecord = {
   y: number;
   z: number;
   seed: number;
+  /** If true, this phone rings continuously (others stay silent). */
+  rings: boolean;
 };
-
-function mulberry32(seed: number): () => number {
-  return () => {
-    let t = (seed += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Deterministic “sometimes” ring: short bursts separated by quiet gaps. */
-export function deskPhoneShouldRing(seed: number, tSec: number): boolean {
-  const rnd = mulberry32(seed ^ 0x2f8b13c9);
-  void rnd();
-  const period = 26 + rnd() * 32;
-  const ringLen = 3.2 + rnd() * 4.8;
-  const phase = rnd() * period;
-  const u = (tSec + phase) % period;
-  return u < ringLen;
-}
 
 function createOfficeRingBuffer(ctx: AudioContext): AudioBuffer {
   const dur = 0.52;
@@ -60,7 +42,7 @@ type ActiveVoice = {
 
 /**
  * Positional desk-phone ringers: Web Audio panners + looping dual-tone buffer.
- * Fades naturally with distance via panner settings; only spawns voices while ringing.
+ * Fades naturally with distance; only `rings: true` phones get a voice (continuous loop).
  */
 export class DeskPhoneRingManager {
   private readonly voices = new Map<string, ActiveVoice>();
@@ -168,7 +150,7 @@ export class DeskPhoneRingManager {
   /**
    * Call each frame after chunks are updated. Starts/stops ringers from `phones`.
    */
-  update(phones: readonly DeskPhoneRecord[], camera: THREE.Camera, timeSec: number): void {
+  update(phones: readonly DeskPhoneRecord[], camera: THREE.Camera): void {
     if (this.ctx.state !== "running") return;
 
     this.syncListener(camera);
@@ -177,7 +159,7 @@ export class DeskPhoneRingManager {
     const maxSpawnDist = 26;
 
     for (const p of phones) {
-      if (!deskPhoneShouldRing(p.seed, timeSec)) continue;
+      if (!p.rings) continue;
       const dx = camera.position.x - p.x;
       const dy = camera.position.y - p.y;
       const dz = camera.position.z - p.z;

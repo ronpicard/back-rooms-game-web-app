@@ -1,8 +1,5 @@
 import * as THREE from "three";
-import {
-  deskPhoneShouldRing,
-  type DeskPhoneRecord,
-} from "./deskPhoneRing";
+import type { DeskPhoneRecord } from "./deskPhoneRing";
 
 export type ThoughtProbeKind = "picture" | "desk" | "mirror" | "sofa";
 
@@ -222,8 +219,7 @@ export class ThoughtOverlay {
       const dy = ph.y - py;
       const dz = ph.z - pz;
       const dist = Math.hypot(dx, dy, dz);
-      const ringing = deskPhoneShouldRing(ph.seed, timeSec);
-      if (ringing && dist <= PHONE_RING_R) {
+      if (ph.rings && dist <= PHONE_RING_R) {
         const rnd = mulberry32(ph.seed ^ 0x1d951f);
         void rnd();
         cands.push({
@@ -232,7 +228,7 @@ export class ThoughtOverlay {
           text: pick(rnd, PHONE_RING_LINES),
           pri: 100,
         });
-      } else if (!ringing && dist <= PHONE_IDLE_R) {
+      } else if (!ph.rings && dist <= PHONE_IDLE_R) {
         const rnd = mulberry32(ph.seed ^ 0x71e042);
         void rnd();
         cands.push({
@@ -278,7 +274,7 @@ export class ThoughtOverlay {
         const ph = phones.find(
           (p) => p.cx === cx && p.cz === cz && p.idx === idx,
         );
-        if (!ph || !deskPhoneShouldRing(ph.seed, timeSec)) {
+        if (!ph || !ph.rings) {
           this.stickyKey = null;
           this.stickyText = "";
           this.stickyPri = 0;

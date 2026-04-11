@@ -284,6 +284,7 @@ export function appendChunkFurniture(
   const fabricGeoms: THREE.BufferGeometry[] = [];
   const plasticGeoms: THREE.BufferGeometry[] = [];
   const miscGeoms: THREE.BufferGeometry[] = [];
+  const ringingPhoneMeshes: THREE.Mesh[] = [];
 
   const woodMat = mats.furnitureWood;
   const metalMat = mats.furnitureMetal;
@@ -551,7 +552,16 @@ export function appendChunkFurniture(
           0.11 * deskScale,
         );
         ph.translate(phx, phy, phz);
-        miscGeoms.push(ph);
+        const phoneSeed =
+          (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0x9e3779b9) >>> 0;
+        const phoneRings = rnd() < 0.4;
+        if (phoneRings) {
+          ringingPhoneMeshes.push(
+            new THREE.Mesh(ph, mats.deskPhoneRinging),
+          );
+        } else {
+          miscGeoms.push(ph);
+        }
         deskPhones.push({
           cx: _cx,
           cz: _cz,
@@ -559,7 +569,8 @@ export function appendChunkFurniture(
           x: ox + phx,
           y: phy,
           z: oz + phz,
-          seed: (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0x9e3779b9) >>> 0,
+          seed: phoneSeed,
+          rings: phoneRings,
         });
       }
       if (hasPaper) {
@@ -725,6 +736,7 @@ export function appendChunkFurniture(
   if (fabricGeoms.length) fg.add(mergeFromGeoms(fabricGeoms, fabricMat));
   if (plasticGeoms.length) fg.add(mergeFromGeoms(plasticGeoms, plasticMat));
   if (miscGeoms.length) fg.add(mergeFromGeoms(miscGeoms, miscMat));
+  for (const pm of ringingPhoneMeshes) fg.add(pm);
   if (fg.children.length) group.add(fg);
 
   return coll;
