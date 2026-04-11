@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Back Rooms</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="ui">
+      <div id="hud">
+        <p class="title">Back Rooms</p>
+        <p class="hint hud-esc-hint" id="hud-esc-hint">Esc opens settings</p>
+      </div>
+    </div>
+    <div id="settings" class="hidden" aria-hidden="true">
+      <div class="settings-panel" role="dialog" aria-labelledby="settings-title">
+        <h2 id="settings-title">Settings</h2>
+        <div class="settings-info">
+          <p class="settings-detail-hint" id="settings-detail-hint"></p>
+          <p class="settings-coords" id="settings-coords"></p>
+        </div>
+        <label class="vol-row">
+          <span>Volume</span>
+          <input
+            id="volume-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="50"
+            step="1"
+          />
+          <span id="volume-value" class="vol-value">50%</span>
+        </label>
+        <label class="vol-row">
+          <span>Mouse sensitivity</span>
+          <input
+            id="sensitivity-slider"
+            type="range"
+            min="20"
+            max="300"
+            value="100"
+            step="1"
+          />
+          <span id="sensitivity-value" class="vol-value">100%</span>
+        </label>
+        <div class="settings-actions">
+          <button type="button" id="mute-btn">Mute</button>
+          <button type="button" id="restart-btn">Restart game</button>
+          <button type="button" id="resume-btn">Resume</button>
+        </div>
+        <p class="settings-foot">Esc toggles this menu · Game is paused while open</p>
+      </div>
+    </div>
+    <canvas id="c"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+Wall art in this folder is from Unsplash (https://unsplash.com/license).
+Free to use, including commercially; attribution is appreciated.
+
+Files (original pages on Unsplash):
+  01-office-lounge.jpg    — photo id 1497366216548-37526070297c
+  02-office-desks.jpg      — photo id 1524758631624-e2822e304c36
+  03-office-meeting.jpg    — photo id 1568992687947-868a62a9f521
+  04-liminal-tunnel.jpg   — photo id 1519641471654-76ce0107ad1b
+  05-empty-hallway.jpg    — photo id 1503387762-592deb58ef4e
+  06-brutalist-stairs.jpg — photo id 1489515217757-5fd1be406fef
+  07-office-windows.jpg   — photo id 1497366754035-f200968a6e72
+  08-stairwell.jpg        — photo id 1517524285303-d6fc683dddf8
+
+Downloaded at 1400px wide for in-game use; see Unsplash for full-resolution originals.

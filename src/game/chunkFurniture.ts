@@ -1,0 +1,631 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { BackroomsMaterials } from "./materials";
+import {
+  pickWallPreferSparse,
+  sampleAlongWallHang,
+  type WallHangSlots,
+} from "./wallHangPlacement";
+
+type ObstacleBox = {
+  sx: number;
+  sy: number;
+  sz: number;
+  px: number;
+  py: number;
+  pz: number;
+};
+
+type Aabb2 = { minX: number; maxX: number; minZ: number; maxZ: number };
+
+const WALL_T = 0.14;
+const DOOR_HALF = 2.15;
+const FURN_PAD = 0.32;
+const CENTER_CLEAR = 2.2;
+
+/** Segment [start, start+len] along a wall axis avoids the door opening (chunk center). */
+function spanClearsDoor1D(start: number, len: number, S: number): boolean {
+  const door0 = S / 2 - DOOR_HALF - 0.38;
+  const door1 = S / 2 + DOOR_HALF + 0.38;
+  const a = start;
+  const b = start + len;
+  return b <= door0 || a >= door1;
+}
+
+function mulberry32(seed: number): () => number {
+  return () => {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function boxXZ(b: ObstacleBox): Aabb2 {
+  const hx = b.sx * 0.5;
+  const hz = b.sz * 0.5;
+  return {
+    minX: b.px - hx,
+    maxX: b.px + hx,
+    minZ: b.pz - hz,
+    maxZ: b.pz + hz,
+  };
+}
+
+function overlaps2D(a: Aabb2, b: Aabb2, pad: number): boolean {
+  return !(
+    a.maxX + pad <= b.minX ||
+    a.minX - pad >= b.maxX ||
+    a.maxZ + pad <= b.minZ ||
+    a.minZ - pad >= b.maxZ
+  );
+}
+
+function inCenterSpawnClear(a: Aabb2, S: number): boolean {
+  const cx = S * 0.5;
+  const cz = S * 0.5;
+  const m = CENTER_CLEAR * 0.5;
+  return !(
+    a.maxX < cx - m ||
+    a.minX > cx + m ||
+    a.maxZ < cz - m ||
+    a.minZ > cz + m
+  );
+}
+
+function pushDisposeMaterial(group: THREE.Group, mat: THREE.Material): void {
+  const list = (group.userData.disposeMaterials ?? []) as THREE.Material[];
+  list.push(mat);
+  group.userData.disposeMaterials = list;
+}
+
+function mergeFromGeoms(
+  geoms: THREE.BufferGeometry[],
+  mat: THREE.Material,
+): THREE.Mesh {
+  const merged = mergeGeometries(geoms, false);
+  for (const g of geoms) g.dispose();
+  return new THREE.Mesh(merged ?? new THREE.BufferGeometry(), mat);
+}
+
+/** World-space collision AABB from chunk-local xz + y range. */
+function pushColl(
+  out: number[],
+  ox: number,
+  oz: number,
+  a: Aabb2,
+  y0: number,
+  y1: number,
+): void {
+  out.push(ox + a.minX, y0, oz + a.minZ, ox + a.maxX, y1, oz + a.maxZ);
+}
+
+function randomPhotoCanvas(seed: number): THREE.CanvasTexture {
+  const w = 128;
+  const h = 160;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  const rnd = mulberry32(seed);
+  const hue = rnd() * 360;
+  const grd = ctx.createLinearGradient(0, 0, w, h);
+  grd.addColorStop(0, `hsl(${hue} 35% 72%)`);
+  grd.addColorStop(0.5, `hsl(${(hue + 40) % 360} 28% 58%)`);
+  grd.addColorStop(1, `hsl(${(hue + 80) % 360} 40% 48%)`);
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "rgba(0,0,0,0.12)";
+  for (let i = 0; i < 80; i++) {
+    ctx.fillRect(rnd() * w, rnd() * h, rnd() * 30 + 4, 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function appendChunkFurniture(
+  group: THREE.Group,
+  _cx: number,
+  _cz: number,
+  mats: BackroomsMaterials,
+  S: number,
+  obstacleBoxes: ObstacleBox[],
+  seed: number,
+): number[] {
+  const ox = _cx * S;
+  const oz = _cz * S;
+  const rnd = mulberry32(seed ^ 0xf00dbeef);
+  const coll: number[] = [];
+
+  const obstacles2d = obstacleBoxes.map(boxXZ);
+  const placed: Aabb2[] = [];
+
+  const wallObstacles = obstacles2d;
+
+  function hitsWalls(a: Aabb2, pad: number): boolean {
+    for (const w of wallObstacles) {
+      if (overlaps2D(a, w, pad)) return true;
+    }
+    return false;
+  }
+
+  function hitsFurniture(a: Aabb2, pad: number): boolean {
+    for (const p of placed) {
+      if (overlaps2D(a, p, pad)) return true;
+    }
+    return false;
+  }
+
+  function canPlaceFurniture(a: Aabb2, pad = FURN_PAD): boolean {
+    if (a.minX < 0.45 || a.maxX > S - 0.45 || a.minZ < 0.45 || a.maxZ > S - 0.45)
+      return false;
+    if (inCenterSpawnClear(a, S)) return false;
+    if (hitsWalls(a, pad)) return false;
+    if (hitsFurniture(a, pad)) return false;
+    return true;
+  }
+
+  function register(a: Aabb2, y0: number, y1: number): void {
+    placed.push(a);
+    pushColl(coll, ox, oz, a, y0, y1);
+  }
+
+  const woodGeoms: THREE.BufferGeometry[] = [];
+  const metalGeoms: THREE.BufferGeometry[] = [];
+  const fabricGeoms: THREE.BufferGeometry[] = [];
+  const plasticGeoms: THREE.BufferGeometry[] = [];
+  const miscGeoms: THREE.BufferGeometry[] = [];
+
+  const woodMat = mats.furnitureWood;
+  const metalMat = mats.furnitureMetal;
+  const fabricMat = mats.furnitureFabric;
+  const plasticMat = mats.furniturePlastic;
+  const miscMat = mats.furnitureMisc;
+
+  // --- Sofas along walls: 0–2 per chunk, flush to perimeter, never across doorway ---
+  const sofaRoll = rnd();
+  const sofaWant = sofaRoll < 0.24 ? 0 : sofaRoll < 0.76 ? 1 : 2;
+  for (let sofaN = 0; sofaN < sofaWant; sofaN++) {
+    const sofaW = 1.85 + rnd() * 0.35;
+    const sofaD = 0.88;
+    const sofaH = 0.78;
+    let placedSofa = false;
+    for (let tryS = 0; tryS < 48 && !placedSofa; tryS++) {
+      const wallPick = Math.floor(rnd() * 4);
+      let a: Aabb2;
+      if (wallPick === 0) {
+        const z0 = WALL_T;
+        const z1 = z0 + sofaD;
+        const x0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
+        if (!spanClearsDoor1D(x0, sofaW, S)) continue;
+        a = { minX: x0, maxX: x0 + sofaW, minZ: z0, maxZ: z1 };
+      } else if (wallPick === 1) {
+        const z1 = S - WALL_T;
+        const z0 = z1 - sofaD;
+        const x0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
+        if (!spanClearsDoor1D(x0, sofaW, S)) continue;
+        a = { minX: x0, maxX: x0 + sofaW, minZ: z0, maxZ: z1 };
+      } else if (wallPick === 2) {
+        const x0 = WALL_T;
+        const x1 = x0 + sofaD;
+        const z0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
+        if (!spanClearsDoor1D(z0, sofaW, S)) continue;
+        a = { minX: x0, maxX: x1, minZ: z0, maxZ: z0 + sofaW };
+      } else {
+        const x1 = S - WALL_T;
+        const x0 = x1 - sofaD;
+        const z0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
+        if (!spanClearsDoor1D(z0, sofaW, S)) continue;
+        a = { minX: x0, maxX: x1, minZ: z0, maxZ: z0 + sofaW };
+      }
+
+      if (!canPlaceFurniture(a, FURN_PAD + 0.05)) continue;
+
+      register(a, 0, sofaH);
+      placedSofa = true;
+      const cxw = (a.minX + a.maxX) / 2;
+      const czz = (a.minZ + a.maxZ) / 2;
+      const seatY = 0.38;
+      const backH = 0.42;
+      const baseG = new THREE.BoxGeometry(a.maxX - a.minX, seatY, a.maxZ - a.minZ);
+      baseG.translate(cxw, seatY / 2, czz);
+      fabricGeoms.push(baseG);
+      const backT = 0.18;
+      let bg: THREE.BoxGeometry;
+      if (wallPick <= 1) {
+        const backZ =
+          wallPick === 0 ? a.minZ + backT / 2 : a.maxZ - backT / 2;
+        bg = new THREE.BoxGeometry(
+          a.maxX - a.minX - 0.08,
+          backH,
+          backT,
+        );
+        bg.translate(cxw, seatY + backH / 2, backZ);
+      } else {
+        const backX =
+          wallPick === 2 ? a.minX + backT / 2 : a.maxX - backT / 2;
+        bg = new THREE.BoxGeometry(
+          backT,
+          backH,
+          a.maxZ - a.minZ - 0.08,
+        );
+        bg.translate(backX, seatY + backH / 2, czz);
+      }
+      fabricGeoms.push(bg);
+    }
+  }
+
+  // --- Desks with props ---
+  const deskScale = 1.38;
+  const numDesks = rnd() < 0.12 ? 0 : rnd() < 0.55 ? 1 : rnd() < 0.72 ? 2 : 1;
+  for (let d = 0; d < numDesks; d++) {
+    const deskW = (1.25 + rnd() * 0.35) * deskScale;
+    const deskD = (0.62 + rnd() * 0.12) * deskScale;
+    const deskH = 0.72 * deskScale;
+    const rot = Math.floor(rnd() * 4);
+
+    let placedDesk = false;
+    for (let attempt = 0; attempt < 55 && !placedDesk; attempt++) {
+      const px = 1.8 + rnd() * (S - 3.6);
+      const pz = 1.8 + rnd() * (S - 3.6);
+      let aDesk: Aabb2;
+      if (rot === 0 || rot === 2) {
+        aDesk = {
+          minX: px - deskW / 2,
+          maxX: px + deskW / 2,
+          minZ: pz - deskD / 2,
+          maxZ: pz + deskD / 2,
+        };
+      } else {
+        aDesk = {
+          minX: px - deskD / 2,
+          maxX: px + deskD / 2,
+          minZ: pz - deskW / 2,
+          maxZ: pz + deskW / 2,
+        };
+      }
+
+      if (!canPlaceFurniture(aDesk)) continue;
+
+      const dHalfX = (aDesk.maxX - aDesk.minX) / 2;
+      const dHalfZ = (aDesk.maxZ - aDesk.minZ) / 2;
+
+      const chairW = 0.48 * deskScale;
+      const chairD = 0.48 * deskScale;
+      const chairH = 0.92 * deskScale;
+      const trashR = 0.16 * deskScale;
+      const trashH = 0.52 * deskScale;
+
+      const hasChair = rnd() < 0.88;
+      const hasTrash = rnd() < 0.62;
+
+      const gap = 0.1 * deskScale;
+      let fx = 0;
+      let fz = 0;
+      if (rot === 0) fz = dHalfZ + chairD / 2 + gap;
+      else if (rot === 2) fz = -dHalfZ - chairD / 2 - gap;
+      else if (rot === 1) fx = dHalfX + chairD / 2 + gap;
+      else fx = -dHalfX - chairD / 2 - gap;
+
+      const chairA: Aabb2 = {
+        minX: px + fx - chairW / 2,
+        maxX: px + fx + chairW / 2,
+        minZ: pz + fz - chairD / 2,
+        maxZ: pz + fz + chairD / 2,
+      };
+
+      let trashA: Aabb2 | null = null;
+      if (hasTrash) {
+        let tx = 0;
+        let tz = 0;
+        const trashGap = 0.06 * deskScale;
+        if (rot === 0) {
+          tx = -dHalfX - trashR - trashGap;
+          tz = dHalfZ * 0.25;
+        } else if (rot === 2) {
+          tx = dHalfX + trashR + trashGap;
+          tz = -dHalfZ * 0.25;
+        } else if (rot === 1) {
+          tx = -dHalfX * 0.2;
+          tz = -dHalfZ - trashR - trashGap;
+        } else {
+          tx = dHalfX * 0.2;
+          tz = dHalfZ + trashR + trashGap;
+        }
+        trashA = {
+          minX: px + tx - trashR,
+          maxX: px + tx + trashR,
+          minZ: pz + tz - trashR,
+          maxZ: pz + tz + trashR,
+        };
+      }
+
+      const innerPad = 0.06 * deskScale;
+      if (hasChair && overlaps2D(chairA, aDesk, innerPad)) continue;
+      if (hasChair && !canPlaceFurniture(chairA, innerPad)) continue;
+      if (trashA && overlaps2D(trashA, aDesk, innerPad)) continue;
+      if (trashA && !canPlaceFurniture(trashA, innerPad)) continue;
+      if (hasChair && trashA && overlaps2D(chairA, trashA, FURN_PAD * 0.45))
+        continue;
+
+      register(aDesk, 0, deskH);
+
+      const topY = deskH;
+      const topT = 0.06 * deskScale;
+      const dg = new THREE.BoxGeometry(
+        aDesk.maxX - aDesk.minX,
+        topT,
+        aDesk.maxZ - aDesk.minZ,
+      );
+      dg.translate(
+        (aDesk.minX + aDesk.maxX) / 2,
+        topY - topT / 2,
+        (aDesk.minZ + aDesk.maxZ) / 2,
+      );
+      woodGeoms.push(dg);
+
+      const legInset = 0.12 * deskScale;
+      const legS = 0.08 * deskScale;
+      const legH = deskH - 0.08 * deskScale;
+      for (const [lx, lz] of [
+        [aDesk.minX + legInset, aDesk.minZ + legInset],
+        [aDesk.maxX - legInset, aDesk.minZ + legInset],
+        [aDesk.minX + legInset, aDesk.maxZ - legInset],
+        [aDesk.maxX - legInset, aDesk.maxZ - legInset],
+      ] as const) {
+        const lg = new THREE.BoxGeometry(legS, legH, legS);
+        lg.translate(lx, legH / 2, lz);
+        metalGeoms.push(lg);
+      }
+
+      if (hasChair) {
+        register(chairA, 0, chairH);
+        const cxb = (chairA.minX + chairA.maxX) / 2;
+        const czb = (chairA.minZ + chairA.maxZ) / 2;
+        const seatY = 0.46 * deskScale;
+        const seatT = 0.08 * deskScale;
+        const backH = 0.52 * deskScale;
+        const backT = 0.07 * deskScale;
+        const seat = new THREE.BoxGeometry(chairW * 0.92, seatT, chairD * 0.85);
+        seat.translate(cxb, seatY, czb);
+        fabricGeoms.push(seat);
+        /* Back: thin axis points away from desk; X-facing chairs need depth along X, not Z. */
+        const backInset = chairD * 0.34;
+        let back: THREE.BoxGeometry;
+        if (rot === 0) {
+          back = new THREE.BoxGeometry(chairW * 0.92, backH, backT);
+          back.translate(cxb, seatY + backH / 2, czb + backInset);
+        } else if (rot === 2) {
+          back = new THREE.BoxGeometry(chairW * 0.92, backH, backT);
+          back.translate(cxb, seatY + backH / 2, czb - backInset);
+        } else if (rot === 1) {
+          back = new THREE.BoxGeometry(backT, backH, chairW * 0.92);
+          back.translate(cxb + backInset, seatY + backH / 2, czb);
+        } else {
+          back = new THREE.BoxGeometry(backT, backH, chairW * 0.92);
+          back.translate(cxb - backInset, seatY + backH / 2, czb);
+        }
+        fabricGeoms.push(back);
+
+        const chairLegInset = 0.055 * deskScale;
+        const chairLegS = 0.036 * deskScale;
+        const seatBottomY = seatY - seatT / 2;
+        const chairLegH = seatBottomY;
+        for (const [lx, lz] of [
+          [cxb - chairW / 2 + chairLegInset, czb - chairD / 2 + chairLegInset],
+          [cxb + chairW / 2 - chairLegInset, czb - chairD / 2 + chairLegInset],
+          [cxb - chairW / 2 + chairLegInset, czb + chairD / 2 - chairLegInset],
+          [cxb + chairW / 2 - chairLegInset, czb + chairD / 2 - chairLegInset],
+        ] as const) {
+          const lg = new THREE.BoxGeometry(chairLegS, chairLegH, chairLegS);
+          lg.translate(lx, chairLegH / 2, lz);
+          woodGeoms.push(lg);
+        }
+      }
+
+      if (trashA) {
+        register(trashA, 0, trashH);
+        const txb = (trashA.minX + trashA.maxX) / 2;
+        const tzb = (trashA.minZ + trashA.maxZ) / 2;
+        const tg = new THREE.CylinderGeometry(trashR * 0.92, trashR * 0.78, trashH, 12);
+        tg.translate(txb, trashH / 2, tzb);
+        plasticGeoms.push(tg);
+      }
+
+      const hasComputer = rnd() < 0.58;
+      const hasPhone = rnd() < 0.48;
+      const hasPaper = rnd() < 0.62;
+      const hasPen = hasPaper && rnd() < 0.75;
+
+      const top = deskH + 0.04 * deskScale;
+
+      if (hasComputer) {
+        const mon = new THREE.BoxGeometry(
+          0.52 * deskScale,
+          0.34 * deskScale,
+          0.04 * deskScale,
+        );
+        mon.translate(
+          px - dHalfX * 0.35,
+          top + 0.2 * deskScale,
+          pz - dHalfZ * 0.35,
+        );
+        miscGeoms.push(mon);
+        const base = new THREE.BoxGeometry(
+          0.14 * deskScale,
+          0.06 * deskScale,
+          0.12 * deskScale,
+        );
+        base.translate(
+          px - dHalfX * 0.35,
+          top + 0.03 * deskScale,
+          pz - dHalfZ * 0.2,
+        );
+        metalGeoms.push(base);
+      }
+      if (hasPhone) {
+        const ph = new THREE.BoxGeometry(
+          0.06 * deskScale,
+          0.01 * deskScale,
+          0.11 * deskScale,
+        );
+        ph.translate(
+          px + dHalfX * 0.5,
+          top + 0.01 * deskScale,
+          pz + dHalfZ * 0.45,
+        );
+        miscGeoms.push(ph);
+      }
+      if (hasPaper) {
+        const pg = new THREE.BoxGeometry(
+          0.22 * deskScale,
+          0.015 * deskScale,
+          0.28 * deskScale,
+        );
+        pg.translate(
+          px + dHalfX * 0.35,
+          top + 0.01 * deskScale,
+          pz - dHalfZ * 0.15,
+        );
+        miscGeoms.push(pg);
+      }
+      if (hasPen) {
+        const pen = new THREE.BoxGeometry(
+          0.14 * deskScale,
+          0.012 * deskScale,
+          0.018 * deskScale,
+        );
+        pen.translate(
+          px + dHalfX * 0.52,
+          top + 0.015 * deskScale,
+          pz + dHalfZ * 0.35,
+        );
+        plasticGeoms.push(pen);
+      }
+
+      placedDesk = true;
+    }
+  }
+
+  // --- Wall photos (no collision; flush on inner wall plane) ---
+  const numPhotos = 2 + Math.floor(rnd() * 5);
+  const frameMat = mats.pictureFrame.clone();
+  pushDisposeMaterial(group, frameMat);
+  const inset = WALL_T + 0.022;
+  const frameT = 0.052;
+  const wallArtMats = mats.wallArtPictureMats;
+  const wallHangSlots = (group.userData.wallHangSlots ??= {
+    0: [],
+    1: [],
+    2: [],
+    3: [],
+  }) as WallHangSlots;
+
+  for (let p = 0; p < numPhotos; p++) {
+    const wall = pickWallPreferSparse(rnd, wallHangSlots);
+    const pw = 0.68 + rnd() * 0.52;
+    const ph = 0.5 + rnd() * 0.42;
+    const photoY = 1.48 + rnd() * 0.38;
+    const halfSpanAlong = (pw + 0.08) * 0.5;
+    const along = sampleAlongWallHang(rnd, S, wall, halfSpanAlong, wallHangSlots);
+    wallHangSlots[wall]!.push({ at: along, halfSpan: halfSpanAlong });
+
+    const photoSeed = seed + p * 9973 + wall * 131;
+    const artIdx =
+      wallArtMats.length > 0
+        ? Math.floor(mulberry32(photoSeed ^ 0x9e3779b9)() * wallArtMats.length) %
+          wallArtMats.length
+        : -1;
+
+    let photoMat: THREE.MeshStandardMaterial;
+    if (artIdx >= 0) {
+      photoMat = wallArtMats[artIdx]!;
+    } else {
+      const tex = randomPhotoCanvas(photoSeed);
+      photoMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.78,
+        metalness: 0,
+        color: new THREE.Color("#ffffff"),
+      });
+      pushDisposeMaterial(group, photoMat);
+    }
+
+    const g = new THREE.Group();
+
+    if (wall === 0) {
+      g.position.set(inset + frameT * 0.5, photoY, along);
+      g.add(
+        new THREE.Mesh(
+          new THREE.BoxGeometry(frameT, ph + 0.08, pw + 0.08),
+          frameMat,
+        ),
+      );
+      const pict = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw * 0.9, ph * 0.88),
+        photoMat,
+      );
+      pict.position.set(frameT * 0.5 + 0.016, 0, 0);
+      pict.rotation.y = Math.PI / 2;
+      g.add(pict);
+    } else if (wall === 1) {
+      g.position.set(S - inset - frameT * 0.5, photoY, along);
+      g.add(
+        new THREE.Mesh(
+          new THREE.BoxGeometry(frameT, ph + 0.08, pw + 0.08),
+          frameMat,
+        ),
+      );
+      const pict = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw * 0.9, ph * 0.88),
+        photoMat,
+      );
+      pict.position.set(-frameT * 0.5 - 0.016, 0, 0);
+      pict.rotation.y = -Math.PI / 2;
+      g.add(pict);
+    } else if (wall === 2) {
+      g.position.set(along, photoY, inset + frameT * 0.5);
+      g.add(
+        new THREE.Mesh(
+          new THREE.BoxGeometry(pw + 0.08, ph + 0.08, frameT),
+          frameMat,
+        ),
+      );
+      const pict = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw * 0.9, ph * 0.88),
+        photoMat,
+      );
+      pict.position.set(0, 0, frameT * 0.5 + 0.016);
+      g.add(pict);
+    } else {
+      g.position.set(along, photoY, S - inset - frameT * 0.5);
+      g.add(
+        new THREE.Mesh(
+          new THREE.BoxGeometry(pw + 0.08, ph + 0.08, frameT),
+          frameMat,
+        ),
+      );
+      const pict = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw * 0.9, ph * 0.88),
+        photoMat,
+      );
+      pict.position.set(0, 0, -frameT * 0.5 - 0.016);
+      pict.rotation.y = Math.PI;
+      g.add(pict);
+    }
+
+    group.add(g);
+  }
+
+  const fg = new THREE.Group();
+  fg.name = "furniture";
+  if (woodGeoms.length) fg.add(mergeFromGeoms(woodGeoms, woodMat));
+  if (metalGeoms.length) fg.add(mergeFromGeoms(metalGeoms, metalMat));
+  if (fabricGeoms.length) fg.add(mergeFromGeoms(fabricGeoms, fabricMat));
+  if (plasticGeoms.length) fg.add(mergeFromGeoms(plasticGeoms, plasticMat));
+  if (miscGeoms.length) fg.add(mergeFromGeoms(miscGeoms, miscMat));
+  if (fg.children.length) group.add(fg);
+
+  return coll;
+}
