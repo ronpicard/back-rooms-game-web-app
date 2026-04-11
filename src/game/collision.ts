@@ -12,12 +12,56 @@ export function playerIntersectsSolids(
   posZ: number,
   flatAABBs: readonly number[],
 ): boolean {
-  const minX = posX - PLAYER_HALF_XZ;
-  const maxX = posX + PLAYER_HALF_XZ;
-  const minY = PLAYER_BODY_CENTER_Y - PLAYER_HALF_Y;
-  const maxY = PLAYER_BODY_CENTER_Y + PLAYER_HALF_Y;
-  const minZ = posZ - PLAYER_HALF_XZ;
-  const maxZ = posZ + PLAYER_HALF_XZ;
+  return circleIntersectsSolids(posX, posZ, PLAYER_HALF_XZ, flatAABBs);
+}
+
+export function resolveHorizontalMove(
+  posX: number,
+  posZ: number,
+  deltaX: number,
+  deltaZ: number,
+  flatAABBs: readonly number[],
+): { x: number; z: number } {
+  return resolveHorizontalMoveWithRadius(
+    posX,
+    posZ,
+    deltaX,
+    deltaZ,
+    flatAABBs,
+    PLAYER_HALF_XZ,
+  );
+}
+
+export function resolveHorizontalMoveWithRadius(
+  posX: number,
+  posZ: number,
+  deltaX: number,
+  deltaZ: number,
+  flatAABBs: readonly number[],
+  halfXZ: number,
+): { x: number; z: number } {
+  let x = posX;
+  let z = posZ;
+  const tryX = posX + deltaX;
+  if (!circleIntersectsSolids(tryX, z, halfXZ, flatAABBs)) x = tryX;
+  const tryZ = z + deltaZ;
+  if (!circleIntersectsSolids(x, tryZ, halfXZ, flatAABBs)) z = tryZ;
+  return { x, z };
+}
+
+/** Horizontal disc vs AABBs, with an explicit vertical span (e.g. creature vs player torso). */
+export function circleIntersectsSolidsYRange(
+  posX: number,
+  posZ: number,
+  halfXZ: number,
+  flatAABBs: readonly number[],
+  minY: number,
+  maxY: number,
+): boolean {
+  const minX = posX - halfXZ;
+  const maxX = posX + halfXZ;
+  const minZ = posZ - halfXZ;
+  const maxZ = posZ + halfXZ;
 
   for (let i = 0; i < flatAABBs.length; i += 6) {
     const bx0 = flatAABBs[i]!;
@@ -40,18 +84,18 @@ export function playerIntersectsSolids(
   return false;
 }
 
-export function resolveHorizontalMove(
+function circleIntersectsSolids(
   posX: number,
   posZ: number,
-  deltaX: number,
-  deltaZ: number,
+  halfXZ: number,
   flatAABBs: readonly number[],
-): { x: number; z: number } {
-  let x = posX;
-  let z = posZ;
-  const tryX = posX + deltaX;
-  if (!playerIntersectsSolids(tryX, z, flatAABBs)) x = tryX;
-  const tryZ = z + deltaZ;
-  if (!playerIntersectsSolids(x, tryZ, flatAABBs)) z = tryZ;
-  return { x, z };
+): boolean {
+  return circleIntersectsSolidsYRange(
+    posX,
+    posZ,
+    halfXZ,
+    flatAABBs,
+    PLAYER_BODY_CENTER_Y - PLAYER_HALF_Y,
+    PLAYER_BODY_CENTER_Y + PLAYER_HALF_Y,
+  );
 }

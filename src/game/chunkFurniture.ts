@@ -109,6 +109,66 @@ function pushSofaGeoms(
   fabricGeoms.push(bg);
 }
 
+/** Chunk-local procedural filing cabinet: metal shell + misc drawer fronts (handles optional). */
+function pushFilingCabinetGeoms(
+  metalGeoms: THREE.BufferGeometry[],
+  miscGeoms: THREE.BufferGeometry[],
+  a: Aabb2,
+  cabH: number,
+  rot: number,
+  rnd: () => number,
+): void {
+  const cx = (a.minX + a.maxX) / 2;
+  const cz = (a.minZ + a.maxZ) / 2;
+  const bw = a.maxX - a.minX;
+  const bd = a.maxZ - a.minZ;
+  const bodyG = new THREE.BoxGeometry(bw, cabH, bd);
+  bodyG.translate(cx, cabH * 0.5, cz);
+  metalGeoms.push(bodyG);
+
+  const topCap = 0.1;
+  const bottomGap = 0.05;
+  const drawerCount = 3 + (rnd() < 0.4 ? 1 : 0);
+  const usableH = cabH - topCap - bottomGap;
+  const dh = usableH / drawerCount;
+  const faceInset = 0.02;
+  const plateT = 0.02;
+
+  for (let i = 0; i < drawerCount; i++) {
+    const y0 = bottomGap + i * dh + 0.012;
+    const y1 = bottomGap + (i + 1) * dh - 0.018;
+    if (y1 <= y0 + 0.04) continue;
+    const yy = (y0 + y1) * 0.5;
+    const fh = y1 - y0;
+
+    if (rot === 0) {
+      const fw = bw * 0.88;
+      const g = new THREE.BoxGeometry(fw, fh, plateT);
+      g.translate(cx, yy, a.maxZ - plateT * 0.5 - faceInset);
+      miscGeoms.push(g);
+    } else if (rot === 2) {
+      const fw = bw * 0.88;
+      const g = new THREE.BoxGeometry(fw, fh, plateT);
+      g.translate(cx, yy, a.minZ + plateT * 0.5 + faceInset);
+      miscGeoms.push(g);
+    } else if (rot === 1) {
+      const fz = bd * 0.88;
+      const g = new THREE.BoxGeometry(plateT, fh, fz);
+      g.translate(a.maxX - plateT * 0.5 - faceInset, yy, cz);
+      miscGeoms.push(g);
+    } else {
+      const fz = bd * 0.88;
+      const g = new THREE.BoxGeometry(plateT, fh, fz);
+      g.translate(a.minX + plateT * 0.5 + faceInset, yy, cz);
+      miscGeoms.push(g);
+    }
+  }
+
+  const capG = new THREE.BoxGeometry(bw * 1.02, 0.045, bd * 1.02);
+  capG.translate(cx, cabH - 0.0225, cz);
+  metalGeoms.push(capG);
+}
+
 function mulberry32(seed: number): () => number {
   return () => {
     let t = (seed += 0x6d2b79f5);
@@ -284,7 +344,7 @@ export function appendChunkFurniture(
   const fabricGeoms: THREE.BufferGeometry[] = [];
   const plasticGeoms: THREE.BufferGeometry[] = [];
   const miscGeoms: THREE.BufferGeometry[] = [];
-  const ringingPhoneMeshes: THREE.Mesh[] = [];
+  const ringingPhoneMeshes: THREE.Object3D[] = [];
 
   const woodMat = mats.furnitureWood;
   const metalMat = mats.furnitureMetal;
@@ -445,7 +505,8 @@ export function appendChunkFurniture(
 
       const legInset = 0.12 * deskScale;
       const legS = 0.08 * deskScale;
-      const legH = deskH - 0.08 * deskScale;
+      /* Leg tops meet the underside of the slab (y = deskH − topT), not a shorter stub. */
+      const legH = deskH - topT;
       for (const [lx, lz] of [
         [aDesk.minX + legInset, aDesk.minZ + legInset],
         [aDesk.maxX - legInset, aDesk.minZ + legInset],
@@ -516,50 +577,109 @@ export function appendChunkFurniture(
       const hasPaper = rnd() < 0.62;
       const hasPen = hasPaper && rnd() < 0.75;
 
-      const top = deskH + 0.04 * deskScale;
+      /* Top of the wood slab is y = deskH; prop centers sit half-thickness above that. */
+      const deskSurfaceY = deskH;
 
       if (hasComputer) {
+        const monCx = px - dHalfX * 0.35;
+        const monCz = pz - dHalfZ * 0.35;
+        const monH = 0.34 * deskScale;
         const mon = new THREE.BoxGeometry(
           0.52 * deskScale,
-          0.34 * deskScale,
+          monH,
           0.04 * deskScale,
         );
-        mon.translate(
-          px - dHalfX * 0.35,
-          top + 0.2 * deskScale,
-          pz - dHalfZ * 0.35,
-        );
+        mon.translate(monCx, deskSurfaceY + monH * 0.5, monCz);
         miscGeoms.push(mon);
+        const baseH = 0.06 * deskScale;
         const base = new THREE.BoxGeometry(
           0.14 * deskScale,
-          0.06 * deskScale,
+          baseH,
           0.12 * deskScale,
         );
-        base.translate(
-          px - dHalfX * 0.35,
-          top + 0.03 * deskScale,
-          pz - dHalfZ * 0.2,
-        );
+        base.translate(monCx, deskSurfaceY + baseH * 0.5, pz - dHalfZ * 0.2);
         metalGeoms.push(base);
+
+        /* Keyboard between monitor and chair; orientation matches desk facing. */
+        const kbW = 0.44 * deskScale;
+        const kbD = 0.14 * deskScale;
+        const kbT = 0.022 * deskScale;
+        const kbGap = 0.17 * deskScale;
+        let kbx = monCx;
+        let kbz = monCz;
+        if (rot === 0) kbz += kbGap;
+        else if (rot === 2) kbz -= kbGap;
+        else if (rot === 1) kbx += kbGap;
+        else kbx -= kbGap;
+
+        let kbGeom: THREE.BoxGeometry;
+        if (rot === 0 || rot === 2) {
+          kbGeom = new THREE.BoxGeometry(kbW, kbT, kbD);
+        } else {
+          kbGeom = new THREE.BoxGeometry(kbD, kbT, kbW);
+        }
+        kbGeom.translate(kbx, deskSurfaceY + kbT * 0.5, kbz);
+        plasticGeoms.push(kbGeom);
+
+        const keyPitch = 0.038 * deskScale;
+        const keyW = 0.032 * deskScale;
+        const keyD = 0.028 * deskScale;
+        const keyH = 0.008 * deskScale;
+        const keyY = deskSurfaceY + kbT + keyH * 0.5;
+        const rowStarts: { ox: number; oz: number; nx: number; nz: number }[] =
+          rot === 0 || rot === 2
+            ? [
+                { ox: -keyPitch * 2.5, oz: -keyPitch * 0.65, nx: 1, nz: 0 },
+                { ox: -keyPitch * 2.5, oz: keyPitch * 0.35, nx: 1, nz: 0 },
+                { ox: -keyPitch * 2.2, oz: keyPitch * 1.35, nx: 1, nz: 0 },
+              ]
+            : [
+                { ox: -keyPitch * 0.65, oz: -keyPitch * 2.5, nx: 0, nz: 1 },
+                { ox: keyPitch * 0.35, oz: -keyPitch * 2.5, nx: 0, nz: 1 },
+                { ox: keyPitch * 1.35, oz: -keyPitch * 2.2, nx: 0, nz: 1 },
+              ];
+        const keyCols = rot === 0 || rot === 2 ? 6 : 5;
+        for (const row of rowStarts) {
+          for (let i = 0; i < keyCols; i++) {
+            const kgx = new THREE.BoxGeometry(keyW, keyH, keyD);
+            kgx.translate(
+              kbx + row.ox + i * row.nx * keyPitch,
+              keyY,
+              kbz + row.oz + i * row.nz * keyPitch,
+            );
+            plasticGeoms.push(kgx);
+          }
+        }
       }
       if (hasPhone) {
         const phx = px + dHalfX * 0.5;
-        const phy = top + 0.01 * deskScale;
         const phz = pz + dHalfZ * 0.45;
-        const ph = new THREE.BoxGeometry(
-          0.06 * deskScale,
-          0.01 * deskScale,
-          0.11 * deskScale,
-        );
-        ph.translate(phx, phy, phz);
         const phoneSeed =
           (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0x9e3779b9) >>> 0;
         const phoneRings = rnd() < 0.4;
+        const bw = 0.06 * deskScale;
+        const bh = 0.01 * deskScale;
+        const bd = 0.11 * deskScale;
+        const phy = deskSurfaceY + bh * 0.5;
         if (phoneRings) {
-          ringingPhoneMeshes.push(
-            new THREE.Mesh(ph, mats.deskPhoneRinging),
+          const phoneGrp = new THREE.Group();
+          phoneGrp.position.set(phx, phy, phz);
+          const bodyMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(bw, bh, bd),
+            miscMat,
           );
+          phoneGrp.add(bodyMesh);
+          const st = 0.0016 * deskScale;
+          const screenMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(bw * 0.68, st, bd * 0.5),
+            mats.deskPhoneRinging,
+          );
+          screenMesh.position.y = bh * 0.5 + st * 0.5;
+          phoneGrp.add(screenMesh);
+          ringingPhoneMeshes.push(phoneGrp);
         } else {
+          const ph = new THREE.BoxGeometry(bw, bh, bd);
+          ph.translate(phx, phy, phz);
           miscGeoms.push(ph);
         }
         deskPhones.push({
@@ -574,27 +694,29 @@ export function appendChunkFurniture(
         });
       }
       if (hasPaper) {
+        const paperT = 0.015 * deskScale;
         const pg = new THREE.BoxGeometry(
           0.22 * deskScale,
-          0.015 * deskScale,
+          paperT,
           0.28 * deskScale,
         );
         pg.translate(
           px + dHalfX * 0.35,
-          top + 0.01 * deskScale,
+          deskSurfaceY + paperT * 0.5,
           pz - dHalfZ * 0.15,
         );
         miscGeoms.push(pg);
       }
       if (hasPen) {
+        const penH = 0.012 * deskScale;
         const pen = new THREE.BoxGeometry(
           0.14 * deskScale,
-          0.012 * deskScale,
+          penH,
           0.018 * deskScale,
         );
         pen.translate(
           px + dHalfX * 0.52,
-          top + 0.015 * deskScale,
+          deskSurfaceY + penH * 0.5,
           pz + dHalfZ * 0.35,
         );
         plasticGeoms.push(pen);
@@ -609,6 +731,43 @@ export function appendChunkFurniture(
       });
 
       placedDesk = true;
+    }
+  }
+
+  // --- Filing cabinets (tall metal blocks, random placement) ---
+  const numCabinets =
+    rnd() < 0.07 ? 0 : rnd() < 0.48 ? 1 : rnd() < 0.82 ? 2 : 3;
+  for (let c = 0; c < numCabinets; c++) {
+    const cabW = 0.44 + rnd() * 0.1;
+    const cabD = 0.52 + rnd() * 0.12;
+    const cabH = 1.52 + rnd() * 0.36;
+    const rot = Math.floor(rnd() * 4);
+    const cabRnd = mulberry32((seed ^ 0xcab1e7ee ^ (c + 1) * 0x85ebca6b) >>> 0);
+
+    let placedCab = false;
+    for (let attempt = 0; attempt < 48 && !placedCab; attempt++) {
+      const px = 1.65 + cabRnd() * (S - 3.3);
+      const pz = 1.65 + cabRnd() * (S - 3.3);
+      let aCab: Aabb2;
+      if (rot === 0 || rot === 2) {
+        aCab = {
+          minX: px - cabW / 2,
+          maxX: px + cabW / 2,
+          minZ: pz - cabD / 2,
+          maxZ: pz + cabD / 2,
+        };
+      } else {
+        aCab = {
+          minX: px - cabD / 2,
+          maxX: px + cabD / 2,
+          minZ: pz - cabW / 2,
+          maxZ: pz + cabW / 2,
+        };
+      }
+      if (!canPlaceFurniture(aCab)) continue;
+      register(aCab, 0, cabH);
+      pushFilingCabinetGeoms(metalGeoms, miscGeoms, aCab, cabH, rot, cabRnd);
+      placedCab = true;
     }
   }
 

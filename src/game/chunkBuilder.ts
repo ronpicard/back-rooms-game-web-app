@@ -9,7 +9,8 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 export const CHUNK_SIZE = 18;
 export const WALL_HEIGHT = 3.35;
 const WALL_T = 0.14;
-const DOOR_WIDTH = 4.2;
+/** Center doorway width on perimeter walls (matches wall gap geometry). */
+export const DOOR_WIDTH = 4.2;
 
 /** Drop ceiling grid — matches fluorescent tile layout in reference photos. */
 const CEILING_TILES = 12;
@@ -22,11 +23,19 @@ const TRIM_H = 0.14;
 type Box = { sx: number; sy: number; sz: number; px: number; py: number; pz: number };
 
 /** World-space AABBs for walls + perimeter trim (flat: minX,minY,minZ,maxX,maxY,maxZ, …). */
-export function chunkSolidAABBs(cx: number, cz: number): number[] {
+export function chunkSolidAABBs(
+  cx: number,
+  cz: number,
+  chunkSeed: number = hash2(cx, cz),
+  wallMask: CorridorWallMask = CORRIDOR_WALLS_ALL_OPEN,
+): number[] {
   const ox = cx * CHUNK_SIZE;
   const oz = cz * CHUNK_SIZE;
-  const wallBoxes = [...perimeterWallsWithDoors(), ...interiorBoxes(cx, cz)];
-  const solids = [...wallBoxes, ...perimeterTrimBoxes()];
+  const wallBoxes = [
+    ...perimeterWallsWithMask(wallMask),
+    ...interiorBoxesFromSeed(chunkSeed),
+  ];
+  const solids = [...wallBoxes, ...perimeterTrimBoxesForMask(wallMask)];
   const flat: number[] = [];
   for (const b of solids) {
     const hx = b.sx * 0.5;
@@ -60,7 +69,22 @@ function mergeBoxes(boxes: Box[], material: THREE.Material): THREE.Mesh {
   return new THREE.Mesh(merged, material);
 }
 
-function perimeterWallsWithDoors(): Box[] {
+/** When `open* === true`, a doorway gap exists at chunk center on that side (original Backrooms layout). */
+export type CorridorWallMask = {
+  openNorth: boolean;
+  openSouth: boolean;
+  openWest: boolean;
+  openEast: boolean;
+};
+
+export const CORRIDOR_WALLS_ALL_OPEN: CorridorWallMask = {
+  openNorth: true,
+  openSouth: true,
+  openWest: true,
+  openEast: true,
+};
+
+function perimeterWallsWithMask(m: CorridorWallMask): Box[] {
   const S = CHUNK_SIZE;
   const H = WALL_HEIGHT;
   const T = WALL_T;
@@ -72,82 +96,131 @@ function perimeterWallsWithDoors(): Box[] {
 
   const boxes: Box[] = [];
 
-  // West (x = 0) and East (x = S) walls, z runs 0..S
   const westLenA = Math.max(0.05, mid - halfDoor - T);
   const westLenB = Math.max(0.05, mid - halfDoor - T);
-  boxes.push(
-    { sx: T, sy: wallH, sz: westLenA, px: T / 2, py: wallPy, pz: westLenA / 2 },
-    {
-      sx: T,
-      sy: wallH,
-      sz: westLenB,
-      px: T / 2,
-      py: wallPy,
-      pz: S - westLenB / 2,
-    },
-    {
-      sx: T,
-      sy: wallH,
-      sz: westLenA,
-      px: S - T / 2,
-      py: wallPy,
-      pz: westLenA / 2,
-    },
-    {
-      sx: T,
-      sy: wallH,
-      sz: westLenB,
-      px: S - T / 2,
-      py: wallPy,
-      pz: S - westLenB / 2,
-    },
-  );
-
-  // North (z = 0) and South (z = S) walls, x runs 0..S — skip corners already covered by thin overlaps
   const northLenA = Math.max(0.05, mid - halfDoor - T);
   const northLenB = Math.max(0.05, mid - halfDoor - T);
-  boxes.push(
-    {
-      sx: northLenA,
+
+  if (m.openWest) {
+    boxes.push(
+      { sx: T, sy: wallH, sz: westLenA, px: T / 2, py: wallPy, pz: westLenA / 2 },
+      {
+        sx: T,
+        sy: wallH,
+        sz: westLenB,
+        px: T / 2,
+        py: wallPy,
+        pz: S - westLenB / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: T,
+      sy: wallH,
+      sz: S,
+      px: T / 2,
+      py: wallPy,
+      pz: S / 2,
+    });
+  }
+
+  if (m.openEast) {
+    boxes.push(
+      {
+        sx: T,
+        sy: wallH,
+        sz: westLenA,
+        px: S - T / 2,
+        py: wallPy,
+        pz: westLenA / 2,
+      },
+      {
+        sx: T,
+        sy: wallH,
+        sz: westLenB,
+        px: S - T / 2,
+        py: wallPy,
+        pz: S - westLenB / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: T,
+      sy: wallH,
+      sz: S,
+      px: S - T / 2,
+      py: wallPy,
+      pz: S / 2,
+    });
+  }
+
+  if (m.openNorth) {
+    boxes.push(
+      {
+        sx: northLenA,
+        sy: wallH,
+        sz: T,
+        px: northLenA / 2,
+        py: wallPy,
+        pz: T / 2,
+      },
+      {
+        sx: northLenB,
+        sy: wallH,
+        sz: T,
+        px: S - northLenB / 2,
+        py: wallPy,
+        pz: T / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: S,
       sy: wallH,
       sz: T,
-      px: northLenA / 2,
+      px: S / 2,
       py: wallPy,
       pz: T / 2,
-    },
-    {
-      sx: northLenB,
+    });
+  }
+
+  if (m.openSouth) {
+    boxes.push(
+      {
+        sx: northLenA,
+        sy: wallH,
+        sz: T,
+        px: northLenA / 2,
+        py: wallPy,
+        pz: S - T / 2,
+      },
+      {
+        sx: northLenB,
+        sy: wallH,
+        sz: T,
+        px: S - northLenB / 2,
+        py: wallPy,
+        pz: S - T / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: S,
       sy: wallH,
       sz: T,
-      px: S - northLenB / 2,
-      py: wallPy,
-      pz: T / 2,
-    },
-    {
-      sx: northLenA,
-      sy: wallH,
-      sz: T,
-      px: northLenA / 2,
+      px: S / 2,
       py: wallPy,
       pz: S - T / 2,
-    },
-    {
-      sx: northLenB,
-      sy: wallH,
-      sz: T,
-      px: S - northLenB / 2,
-      py: wallPy,
-      pz: S - T / 2,
-    },
-  );
+    });
+  }
 
   return boxes;
 }
 
-/** Baseboard on outer walls only; same XZ layout as `perimeterWallsWithDoors` so gaps align with doorways. */
-function perimeterTrimBoxes(): Box[] {
+/** Baseboard on outer walls only; same XZ layout as perimeter walls for this mask. */
+function perimeterTrimBoxesForMask(m: CorridorWallMask): Box[] {
   const trimY = TRIM_H / 2;
-  return perimeterWallsWithDoors().map((w) => ({
+  return perimeterWallsWithMask(m).map((w) => ({
     sx: w.sx,
     sy: TRIM_H,
     sz: w.sz,
@@ -163,24 +236,43 @@ export function hash2(cx: number, cz: number): number {
   return h ^ (h >>> 16);
 }
 
+/**
+ * Stable per-sector seed: `layoutSeed === 0` preserves legacy `hash2(cx,cz)` behavior.
+ * Any other layout seed XOR-mixes in so the whole level layout is deterministic from one number.
+ */
+export function chunkRngSeed(cx: number, cz: number, layoutSeed: number): number {
+  const base = hash2(cx, cz);
+  if (layoutSeed === 0) return base;
+  let h = base ^ Math.imul(layoutSeed | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16), 2246822519);
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489917);
+  return h ^ (h >>> 16);
+}
+
 /** Local-space wall / trim boxes for furniture placement and collision (same set as chunk solids minus world offset). */
-export function chunkObstacleBoxesLocal(cx: number, cz: number): Box[] {
+export function chunkObstacleBoxesLocal(
+  cx: number,
+  cz: number,
+  chunkSeed: number = hash2(cx, cz),
+  wallMask: CorridorWallMask = CORRIDOR_WALLS_ALL_OPEN,
+): Box[] {
   return [
-    ...perimeterWallsWithDoors(),
-    ...interiorBoxes(cx, cz),
-    ...perimeterTrimBoxes(),
+    ...perimeterWallsWithMask(wallMask),
+    ...interiorBoxesFromSeed(chunkSeed),
+    ...perimeterTrimBoxesForMask(wallMask),
   ];
 }
 
-function variant(cx: number, cz: number): number {
-  return Math.abs(hash2(cx, cz)) % 5;
+function interiorVariantFromSeed(chunkSeed: number): number {
+  return Math.abs(chunkSeed) % 5;
 }
 
-function interiorBoxes(cx: number, cz: number): Box[] {
+function interiorBoxesFromSeed(chunkSeed: number): Box[] {
   const S = CHUNK_SIZE;
   const H = WALL_HEIGHT;
   const T = WALL_T;
-  const v = variant(cx, cz);
+  const v = interiorVariantFromSeed(chunkSeed);
   const boxes: Box[] = [];
 
   if (v === 1) {
@@ -258,12 +350,152 @@ function horrorFlickerFactor(timeSec: number, seed: number): number {
   return level;
 }
 
+/** Chaotic 0..1 for first-room exit roar: fast stutters and dim surges across all sectors. */
+function roarCeilingFlickerFactor(timeSec: number, seed: number): number {
+  const t = timeSec * (16 + (u32hash(seed) % 900) / 100);
+  const n1 = u32hash(Math.floor(timeSec * 48) ^ seed);
+  const n2 = u32hash(Math.floor(timeSec * 35) ^ (seed * 7));
+  const spike = (n1 & 127) < 10 ? 0.04 + (n2 % 120) / 600 : 0;
+  const s =
+    0.42 +
+    0.58 *
+      (0.5 + 0.5 * Math.sin(t)) *
+      (0.5 + 0.5 * Math.sin(t * 2.7 + (seed & 15) * 0.4));
+  const q = u32hash(Math.floor(timeSec * 62) + seed * 11);
+  const stutter = (q & 63) < 5 ? 0.1 : 1;
+  return Math.max(0.06, Math.min(1, s * stutter + spike));
+}
+
 type CeilingHorrorFlicker = {
   panelMat: THREE.MeshStandardMaterial;
   emitLo: number;
   emitHi: number;
   seed: number;
 };
+
+type CeilingLitPanelRec = {
+  mat: THREE.MeshStandardMaterial;
+  baseline: number;
+  seed: number;
+};
+
+/** Fluorescent panels to strobe (bright vs “dead”) when the monster is in this chunk. */
+export type CeilingMonsterStrobeTarget = {
+  mat: THREE.MeshStandardMaterial;
+  onIntensity: number;
+  offIntensity: number;
+  onEmissive: THREE.Color;
+  offEmissive: THREE.Color;
+  /** Albedo while “tube is lit” — not just emissive, so panels read like real fluorescents. */
+  onColor: THREE.Color;
+  offColor: THREE.Color;
+  /** Snapshot when the chunk was built — reapplied after intro roar flicker ends. */
+  restIntensity: number;
+  restEmissive: THREE.Color;
+  restColor: THREE.Color;
+};
+
+function pushMonsterStrobeTarget(
+  group: THREE.Group,
+  mat: THREE.MeshStandardMaterial,
+  onIntensity: number,
+  offIntensity: number,
+  onEmissiveHex: string,
+  offEmissiveHex: string,
+  onColorHex: string,
+  offColorHex: string,
+): void {
+  const list = (group.userData.ceilingMonsterStrobeTargets ?? []) as CeilingMonsterStrobeTarget[];
+  list.push({
+    mat,
+    onIntensity,
+    offIntensity,
+    onEmissive: new THREE.Color(onEmissiveHex),
+    offEmissive: new THREE.Color(offEmissiveHex),
+    onColor: new THREE.Color(onColorHex),
+    offColor: new THREE.Color(offColorHex),
+    restIntensity: mat.emissiveIntensity,
+    restEmissive: mat.emissive.clone(),
+    restColor: mat.color.clone(),
+  });
+  group.userData.ceilingMonsterStrobeTargets = list;
+}
+
+/** Return ceiling fixture materials to their normal room look (after intro strobe). */
+export function restoreCeilingMonsterStrobeTargetsToRest(group: THREE.Group): void {
+  const targets = group.userData.ceilingMonsterStrobeTargets as
+    | CeilingMonsterStrobeTarget[]
+    | undefined;
+  if (!targets?.length) return;
+  for (const t of targets) {
+    t.mat.emissiveIntensity = t.restIntensity;
+    t.mat.emissive.copy(t.restEmissive);
+    t.mat.color.copy(t.restColor);
+  }
+}
+
+function applyCeilingStrobeTargetState(t: CeilingMonsterStrobeTarget, on: boolean): void {
+  if (on) {
+    t.mat.emissiveIntensity = t.onIntensity;
+    t.mat.emissive.copy(t.onEmissive);
+    t.mat.color.copy(t.onColor);
+  } else {
+    t.mat.emissiveIntensity = t.offIntensity;
+    t.mat.emissive.copy(t.offEmissive);
+    t.mat.color.copy(t.offColor);
+  }
+}
+
+/** Independent square-wave toggles per fixture material (not one shared beat). */
+export function applyMonsterRoomCeilingStrobe(
+  group: THREE.Group,
+  timeSec: number,
+  phaseSeed: number,
+): void {
+  const targets = group.userData.ceilingMonsterStrobeTargets as
+    | CeilingMonsterStrobeTarget[]
+    | undefined;
+  if (!targets?.length) return;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    const h = u32hash(phaseSeed ^ i * 0x9e3779b1 ^ i * 0x85ebca6b);
+    const period = 0.052 + (h & 63) * 0.0034;
+    const tOff = ((h >>> 10) & 255) * 0.013;
+    const on = (Math.floor((timeSec + tOff) / period) & 1) === 0;
+    applyCeilingStrobeTargetState(t, on);
+  }
+}
+
+/** Intro roar: every chunk’s ceiling fixtures flash on/off on desynchronized schedules. */
+export function applyRoarIntroLightChaos(
+  group: THREE.Group,
+  timeSec: number,
+  phaseSeed: number,
+): void {
+  const targets = group.userData.ceilingMonsterStrobeTargets as
+    | CeilingMonsterStrobeTarget[]
+    | undefined;
+  if (!targets?.length) return;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    const h = u32hash(phaseSeed ^ i * 0x811c9dc5 ^ (i + 1) * 0xc2b2ae35);
+    const period = 0.038 + (h & 47) * 0.004;
+    const tOff = ((h >>> 8) & 191) * 0.021;
+    const on = (Math.floor((timeSec + tOff) / period) & 1) === 0;
+    applyCeilingStrobeTargetState(t, on);
+  }
+}
+
+function pushCeilingLitPanel(
+  group: THREE.Group,
+  mat: THREE.MeshStandardMaterial,
+  baseline: number,
+  seed: number,
+): void {
+  const list = (group.userData.ceilingLitPanels ?? []) as CeilingLitPanelRec[];
+  list.push({ mat, baseline, seed: seed ^ (list.length * 0x9e3779b1) });
+  group.userData.ceilingLitPanels = list;
+}
 
 function makeDeadPanelMaterial(mats: BackroomsMaterials): THREE.MeshStandardMaterial {
   const m = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
@@ -362,8 +594,12 @@ function addTiledCeiling(
 /** `dark` = dead fixtures. Lit kinds use emissive ceiling panels only (no PointLights). */
 export type CeilingLightKind = "dark" | "steady" | "single_dim" | "horror";
 
-export function getCeilingLightKind(cx: number, cz: number): CeilingLightKind {
-  const h = Math.abs(hash2(cx, cz)) % 10;
+export function getCeilingLightKind(
+  cx: number,
+  cz: number,
+  chunkSeed: number = hash2(cx, cz),
+): CeilingLightKind {
+  const h = Math.abs(chunkSeed) % 10;
   if (h < 3) return "dark";
   if (h < 7) return "steady";
   if (h < 9) return "single_dim";
@@ -381,13 +617,14 @@ function addCeilingLighting(
   cx: number,
   cz: number,
   mats: BackroomsMaterials,
+  chunkSeed: number,
 ): void {
   const sq = squareLightPanelSize();
   const yLight = WALL_HEIGHT - 0.026;
   const lightH = 0.028;
-  const kind = getCeilingLightKind(cx, cz);
+  const kind = getCeilingLightKind(cx, cz, chunkSeed);
   const centers = ceilingLightSquareCenters();
-  const seed = hash2(cx, cz);
+  const seed = chunkSeed;
 
   const mergedPanels = (panelMat: THREE.MeshStandardMaterial, disposeMat: boolean): void => {
     const geoms: THREE.BufferGeometry[] = [];
@@ -406,6 +643,16 @@ function addCeilingLighting(
     const dead = makeDeadPanelMaterial(mats);
     pushDisposeMaterial(group, dead);
     mergedPanels(dead, false);
+    pushMonsterStrobeTarget(
+      group,
+      dead,
+      1.95,
+      0.035,
+      "#fff4e6",
+      "#2a261c",
+      "#fffef8",
+      "#454038",
+    );
     return;
   }
 
@@ -418,6 +665,7 @@ function addCeilingLighting(
     litMat.color = new THREE.Color("#fffef4");
     litMat.emissiveIntensity = 1.75;
     pushDisposeMaterial(group, litMat);
+    pushCeilingLitPanel(group, litMat, 1.75, seed);
     addEightDeadOneLitPanel(
       group,
       centers,
@@ -428,6 +676,26 @@ function addCeilingLighting(
       dead,
       litMat,
       false,
+    );
+    pushMonsterStrobeTarget(
+      group,
+      dead,
+      1.65,
+      0.012,
+      "#f6edd8",
+      "#1a1814",
+      "#fffef6",
+      "#454038",
+    );
+    pushMonsterStrobeTarget(
+      group,
+      litMat,
+      2.15,
+      0.018,
+      "#fffef4",
+      "#120c08",
+      "#fffff8",
+      "#fffef4",
     );
     return;
   }
@@ -441,6 +709,7 @@ function addCeilingLighting(
     oneMat.emissive = new THREE.Color("#f2e2c0");
     oneMat.color = new THREE.Color("#d2c4a8");
     pushDisposeMaterial(group, oneMat);
+    pushCeilingLitPanel(group, oneMat, 0.78, seed);
     addEightDeadOneLitPanel(
       group,
       centers,
@@ -452,6 +721,26 @@ function addCeilingLighting(
       oneMat,
       false,
     );
+    pushMonsterStrobeTarget(
+      group,
+      dead,
+      1.55,
+      0.012,
+      "#efe4d0",
+      "#1a1814",
+      "#fffaf0",
+      "#454038",
+    );
+    pushMonsterStrobeTarget(
+      group,
+      oneMat,
+      1.25,
+      0.018,
+      "#fff6e0",
+      "#100808",
+      "#fffef4",
+      "#d2c4a8",
+    );
     return;
   }
 
@@ -461,6 +750,8 @@ function addCeilingLighting(
   const panelMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
   pushDisposeMaterial(group, panelMat);
   panelMat.emissiveIntensity = 0.04;
+  const horrorEmitHi = 1.35;
+  pushCeilingLitPanel(group, panelMat, horrorEmitHi, seed);
   addEightDeadOneLitPanel(
     group,
     centers,
@@ -476,17 +767,56 @@ function addCeilingLighting(
   group.userData.ceilingHorrorFlicker = {
     panelMat,
     emitLo: 0.03,
-    emitHi: 1.35,
+    emitHi: horrorEmitHi,
     seed,
   } satisfies CeilingHorrorFlicker;
+  pushMonsterStrobeTarget(
+    group,
+    dead,
+    1.72,
+    0.012,
+    "#f2e8d8",
+    "#0c0a08",
+    "#fffef6",
+    "#454038",
+  );
+  pushMonsterStrobeTarget(
+    group,
+    panelMat,
+    1.52,
+    0.018,
+    "#fff8ec",
+    "#100808",
+    "#fffff6",
+    "#f0e8d8",
+  );
   updateCeilingLightAnimations(group, 0);
 }
 
 export function updateCeilingLightAnimations(
   group: THREE.Group,
   timeSec: number,
+  roarFlickerAllChunks = false,
 ): void {
+  const panels = group.userData.ceilingLitPanels as CeilingLitPanelRec[] | undefined;
   const h = group.userData.ceilingHorrorFlicker as CeilingHorrorFlicker | undefined;
+
+  if (roarFlickerAllChunks && panels?.length) {
+    for (const p of panels) {
+      const f = roarCeilingFlickerFactor(timeSec, p.seed);
+      p.mat.emissiveIntensity = p.baseline * f;
+    }
+    return;
+  }
+
+  if (panels?.length) {
+    for (const p of panels) {
+      if (!h || p.mat !== h.panelMat) {
+        p.mat.emissiveIntensity = p.baseline;
+      }
+    }
+  }
+
   if (!h) return;
   const f = horrorFlickerFactor(timeSec, h.seed);
   h.panelMat.emissiveIntensity = h.emitLo + f * (h.emitHi - h.emitLo);
@@ -496,6 +826,8 @@ export function buildChunkGroup(
   cx: number,
   cz: number,
   mats: BackroomsMaterials,
+  layoutSeed = 0,
+  wallMask: CorridorWallMask = CORRIDOR_WALLS_ALL_OPEN,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = `chunk:${cx},${cz}`;
@@ -506,6 +838,7 @@ export function buildChunkGroup(
   group.position.set(ox, 0, oz);
 
   const S = CHUNK_SIZE;
+  const cSeed = chunkRngSeed(cx, cz, layoutSeed);
 
   const floorGeo = new THREE.PlaneGeometry(S, S, 1, 1);
   const floor = new THREE.Mesh(floorGeo, mats.floor);
@@ -513,7 +846,7 @@ export function buildChunkGroup(
   floor.position.set(S / 2, 0.001, S / 2);
   group.add(floor);
 
-  const lightKind = getCeilingLightKind(cx, cz);
+  const lightKind = getCeilingLightKind(cx, cz, cSeed);
   const dimCeiling = lightKind === "single_dim" || lightKind === "dark";
   const tileMat = dimCeiling
     ? (() => {
@@ -535,30 +868,30 @@ export function buildChunkGroup(
   })();
   addTiledCeiling(group, S, tileMat, groutMat);
 
-  const wallBoxes = [...perimeterWallsWithDoors(), ...interiorBoxes(cx, cz)];
+  const wallBoxes = [...perimeterWallsWithMask(wallMask), ...interiorBoxesFromSeed(cSeed)];
   const walls = mergeBoxes(wallBoxes, mats.wall);
   group.add(walls);
 
-  group.add(mergeBoxes(perimeterTrimBoxes(), mats.trim));
+  group.add(mergeBoxes(perimeterTrimBoxesForMask(wallMask), mats.trim));
 
-  const baseColl = chunkSolidAABBs(cx, cz);
+  const baseColl = chunkSolidAABBs(cx, cz, cSeed, wallMask);
   const furnColl = appendChunkFurniture(
     group,
     cx,
     cz,
     mats,
     CHUNK_SIZE,
-    chunkObstacleBoxesLocal(cx, cz),
-    hash2(cx, cz),
-    interiorBoxes(cx, cz),
+    chunkObstacleBoxesLocal(cx, cz, cSeed, wallMask),
+    cSeed,
+    interiorBoxesFromSeed(cSeed),
   );
   group.userData.collisionAABBs = [...baseColl, ...furnColl];
 
-  appendWallMirrors(group, cx, cz, mats, CHUNK_SIZE, hash2(cx, cz));
+  appendWallMirrors(group, cx, cz, mats, CHUNK_SIZE, cSeed);
 
   appendCeilingFans(group, cx, cz, mats, CHUNK_SIZE);
 
-  addCeilingLighting(group, cx, cz, mats);
+  addCeilingLighting(group, cx, cz, mats, cSeed);
 
   return group;
 }
@@ -583,4 +916,5 @@ export function disposeChunkGroup(group: THREE.Group): void {
   group.userData.ceilingFanWorldPositions = undefined;
   group.userData.ceilingFanSpinners = undefined;
   group.userData.thoughtProbes = undefined;
+  group.userData.ceilingMonsterStrobeTargets = undefined;
 }

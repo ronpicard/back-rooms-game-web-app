@@ -36,81 +36,73 @@ function makeWallpaperTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Drab commercial broadloom: gray-brown base, mottled wear, muted fiber mix. */
 function makeCarpetTexture(): THREE.CanvasTexture {
-  const w = 160;
-  const h = 160;
+  const w = 256;
+  const h = 256;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#545047";
+
+  /* Yellowed office pile — sickly tan base (Backrooms). */
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, "#a8986e");
+  g.addColorStop(0.45, "#8f7d52");
+  g.addColorStop(1, "#7a6a48");
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  for (let i = 0; i < 32; i++) {
-    const gx = Math.random() * w;
-    const gy = Math.random() * h;
-    const rad = 14 + Math.random() * 38;
-    const grd = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
-    const a = 0.1 + Math.random() * 0.16;
-    grd.addColorStop(0, `rgba(36,33,30,${a})`);
-    grd.addColorStop(0.5, `rgba(52,48,44,${a * 0.45})`);
-    grd.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grd;
-    ctx.fillRect(0, 0, w, h);
+  /* Low-frequency mottling. */
+  for (let i = 0; i < 12000; i++) {
+    const t = Math.random();
+    const c = 95 + t * 55;
+    const yBias = 1.02 + Math.random() * 0.18;
+    ctx.fillStyle = `rgba(${c},${c * yBias * 0.88},${c * 0.52},0.09)`;
+    const s = 1 + Math.floor(Math.random() * 3);
+    ctx.fillRect(Math.random() * w, Math.random() * h, s, s);
   }
 
-  for (let i = 0; i < 16; i++) {
-    ctx.save();
-    ctx.translate(Math.random() * w, Math.random() * h);
-    ctx.rotate(Math.random() * Math.PI);
-    ctx.fillStyle = `rgba(44,40,36,${0.035 + Math.random() * 0.065})`;
+  /* Worn traffic / vacuum streaks. */
+  ctx.globalAlpha = 0.14;
+  for (let s = 0; s < 28; s++) {
+    const x0 = Math.random() * w;
+    const y0 = Math.random() * h;
+    ctx.strokeStyle = `rgba(55,48,32,${0.25 + Math.random() * 0.35})`;
+    ctx.lineWidth = 0.8 + Math.random() * 1.8;
     ctx.beginPath();
-    ctx.ellipse(
-      0,
-      0,
-      7 + Math.random() * 16,
-      4 + Math.random() * 9,
-      0,
-      0,
-      Math.PI * 2,
-    );
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + (Math.random() - 0.5) * 40, y0 + h * 0.35 + Math.random() * h * 0.4);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  /* Water / chemical stains. */
+  for (let i = 0; i < 18; i++) {
+    const cx = Math.random() * w;
+    const cy = Math.random() * h;
+    const rx = 8 + Math.random() * 38;
+    const ry = 6 + Math.random() * 28;
+    ctx.fillStyle = `rgba(72, 82, 58, ${0.08 + Math.random() * 0.12})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
 
-  ctx.strokeStyle = "rgba(22,21,20,0.045)";
+  /* Faint institutional grid (subtle). */
+  ctx.strokeStyle = "rgba(100, 92, 68, 0.045)";
   ctx.lineWidth = 1;
-  for (let x = 0; x <= w; x += 6) {
+  const step = 32;
+  for (let x = 0; x <= w; x += step) {
     ctx.beginPath();
     ctx.moveTo(x + 0.5, 0);
     ctx.lineTo(x + 0.5, h);
     ctx.stroke();
   }
-
-  for (let i = 0; i < 6200; i++) {
-    const x = Math.random() * w;
-    const y = Math.random() * h;
-    const roll = Math.random();
-    let r: number;
-    let g: number;
-    let b: number;
-    if (roll < 0.42) {
-      const v = 34 + Math.random() * 40;
-      r = v;
-      g = v * 0.97;
-      b = v * 0.9;
-    } else if (roll < 0.7) {
-      r = 40 + Math.random() * 32;
-      g = 44 + Math.random() * 28;
-      b = 36 + Math.random() * 20;
-    } else {
-      r = 48 + Math.random() * 26;
-      g = 46 + Math.random() * 22;
-      b = 42 + Math.random() * 18;
-    }
-    ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
-    ctx.fillRect(x, y, 1, 1);
+  for (let y = 0; y <= h; y += step) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(w, y + 0.5);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -119,10 +111,30 @@ function makeCarpetTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function makeCarpetRoughnessTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#b8b0a0";
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 6000; i++) {
+    const v = 160 + Math.random() * 95;
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(Math.random() * w, Math.random() * h, 1, 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
 export type BackroomsMaterials = {
   wall: THREE.MeshStandardMaterial;
   floor: THREE.MeshStandardMaterial;
-  /** Lit handset / keypad glow for phones that ring continuously. */
+  /** Bright emissive “screen” strip on ringing desk phones (body stays dark). */
   deskPhoneRinging: THREE.MeshStandardMaterial;
   ceiling: THREE.MeshStandardMaterial;
   lightPanel: THREE.MeshStandardMaterial;
@@ -145,7 +157,10 @@ export function createBackroomsMaterials(
   wallpaper.repeat.set(4, 4);
 
   const carpet = makeCarpetTexture();
-  carpet.repeat.set(5.25, 5.25);
+  carpet.repeat.set(8, 8);
+
+  const carpetRough = makeCarpetRoughnessTexture();
+  carpetRough.repeat.set(8, 8);
 
   const wall = new THREE.MeshStandardMaterial({
     map: wallpaper,
@@ -156,17 +171,18 @@ export function createBackroomsMaterials(
 
   const floor = new THREE.MeshStandardMaterial({
     map: carpet,
-    roughness: 0.99,
+    roughnessMap: carpetRough,
+    roughness: 1,
     metalness: 0,
-    color: new THREE.Color("#5c554c"),
+    color: new THREE.Color("#9d8c62"),
   });
 
   const deskPhoneRinging = new THREE.MeshStandardMaterial({
-    color: new THREE.Color("#1a1c22"),
-    roughness: 0.58,
-    metalness: 0.1,
-    emissive: new THREE.Color("#e8a838"),
-    emissiveIntensity: 0.62,
+    color: new THREE.Color("#f4f4f2"),
+    roughness: 0.42,
+    metalness: 0,
+    emissive: new THREE.Color("#ffffff"),
+    emissiveIntensity: 0.72,
   });
 
   const ceiling = new THREE.MeshStandardMaterial({
@@ -252,6 +268,7 @@ export function createBackroomsMaterials(
     dispose: () => {
       wallpaper.dispose();
       carpet.dispose();
+      carpetRough.dispose();
       wall.dispose();
       floor.dispose();
       deskPhoneRinging.dispose();

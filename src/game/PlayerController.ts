@@ -17,13 +17,19 @@ export class PlayerController {
   private readonly keys = new Set<string>();
   private readonly moveForwardDir = new THREE.Vector3();
   private readonly moveRightDir = new THREE.Vector3();
+  private sensitivityPct = 100;
+  private cutsceneLookFrozen = false;
+  /** When true, WASD movement is ignored (look still works unless forced yaw is set). */
+  movementFrozen = false;
+  /** If set, slerp camera yaw toward this angle (radians, Y rotation). */
+  forcedYaw: number | null = null;
 
   constructor(
     camera: THREE.PerspectiveCamera,
     domElement: HTMLElement,
   ) {
     this.controls = new PointerLockControls(camera, domElement);
-    this.controls.pointerSpeed = DEFAULT_MOUSE_SENSITIVITY;
+    this.applyPointerSpeedFromPct();
     const down = (e: KeyboardEvent) => this.keys.add(e.code);
     const up = (e: KeyboardEvent) => this.keys.delete(e.code);
     window.addEventListener("keydown", down);
@@ -32,11 +38,26 @@ export class PlayerController {
 
   /** Percent of default look speed (100 = unchanged from pre-setting behavior). */
   setMouseSensitivityPercent(percent: number): void {
-    const pct = Math.max(
+    this.sensitivityPct = Math.max(
       MOUSE_SENS_PCT_MIN,
       Math.min(MOUSE_SENS_PCT_MAX, percent),
     );
-    this.controls.pointerSpeed = (DEFAULT_MOUSE_SENSITIVITY * pct) / 100;
+    if (!this.cutsceneLookFrozen) this.applyPointerSpeedFromPct();
+  }
+
+  /** Disables mouse-look during scripted turns (restores slider sensitivity after). */
+  setCutsceneLookFrozen(frozen: boolean): void {
+    this.cutsceneLookFrozen = frozen;
+    if (frozen) {
+      this.controls.pointerSpeed = 0;
+      return;
+    }
+    this.applyPointerSpeedFromPct();
+  }
+
+  private applyPointerSpeedFromPct(): void {
+    this.controls.pointerSpeed =
+      (DEFAULT_MOUSE_SENSITIVITY * this.sensitivityPct) / 100;
   }
 
   update(
@@ -47,9 +68,21 @@ export class PlayerController {
       return { moveDist: 0, sprint: false };
     }
 
+    const cam = this.controls.object;
+    if (this.forcedYaw !== null) {
+      let dy = this.forcedYaw - cam.rotation.y;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      cam.rotation.y += dy * Math.min(1, delta * 5.2);
+    }
+
+    if (this.movementFrozen) {
+      return { moveDist: 0, sprint: false };
+    }
+
     const sprint =
       this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-    const speed = sprint ? 11 : 5.5;
+    const speed = sprint ? 8.8 : 4.8;
 
     let fwd = 0;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) fwd += 1;
@@ -65,7 +98,6 @@ export class PlayerController {
       strafe /= len;
     }
 
-    const cam = this.controls.object;
     this.moveForwardDir.setFromMatrixColumn(cam.matrix, 0);
     this.moveForwardDir.crossVectors(cam.up, this.moveForwardDir);
     this.moveForwardDir.y = 0;

@@ -1,0 +1,12 @@
+Level 1 horror audio (see Mixkit License / author notes where applicable):
+
+- monster_roar.wav — "CC0 Deep Monster Roar" by trazzz123, OpenGameArt.org (CC0).
+  https://opengameart.org/content/cc0-deep-monster-roar
+
+- ambient_horror.wav — "Ambient horror" (WAV), OpenGameArt.org. Author permits free use;
+  attribution appreciated by author.
+  https://opengameart.org/content/ambient-horror
+
+- monster_stomp.wav (optional) — If present in this folder, it is used for creature footfalls
+  (any short CC0 impact / footstep WAV is fine). If the file is missing, footfalls are
+  synthesized in the Web Audio graph instead.

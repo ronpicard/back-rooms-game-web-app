@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createBackroomsMaterials } from "./game/materials";
 import { CHUNK_SIZE, WALL_HEIGHT } from "./game/chunkBuilder";
+import { circleIntersectsSolidsYRange } from "./game/collision";
 import { ChunkWorld } from "./game/ChunkWorld";
 import { PlayerController } from "./game/PlayerController";
 import { BackroomsAmbience, DEFAULT_VOLUME_01 } from "./game/backroomsAmbience";
@@ -11,6 +12,26 @@ import {
 import { loadWallArtTextures } from "./game/loadWallArt";
 import { ThoughtOverlay } from "./game/thoughtOverlay";
 import { incrementMirrorRenderGen } from "./game/mirrorReflectorPerf";
+import {
+  Level1World,
+  LEVEL_EXIT_CX,
+  LEVEL_EXIT_CZ,
+  LEVEL_EXIT_DOOR_HEIGHT,
+  LEVEL_EXIT_DOOR_WIDTH,
+  LEVEL_LAYOUT_SEED,
+  deriveLevel1Params,
+  level1ExitDoorCollisionAABBs,
+  level1ExitDoorPivotPosition,
+} from "./game/Level1World";
+import { Level1HorrorAudio } from "./game/level1Audio";
+import {
+  Level1Monster,
+  MONSTER_HALF_XZ,
+  applyDebugKeyDoorXRay,
+  applyDebugMonsterXRay,
+  resolveDebugKeyDoorXRayEnabled,
+  resolveDebugMonsterXRayEnabled,
+} from "./game/level1Monster";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#c")!;
 const hudEscHintEl = document.querySelector<HTMLParagraphElement>("#hud-esc-hint")!;
@@ -32,10 +53,20 @@ const restartBtn = document.querySelector<HTMLButtonElement>("#restart-btn")!;
 const resumeBtn = document.querySelector<HTMLButtonElement>("#resume-btn")!;
 const thoughtLineEl =
   document.querySelector<HTMLParagraphElement>("#thought-line")!;
+const objectiveLineEl =
+  document.querySelector<HTMLParagraphElement>("#objective-line")!;
+const objectivesTextEl =
+  document.querySelector<HTMLParagraphElement>("#objectives-text")!;
+const endWinEl = document.querySelector<HTMLDivElement>("#end-win")!;
+const endLoseEl = document.querySelector<HTMLDivElement>("#end-lose")!;
 
-const SPAWN_X = CHUNK_SIZE * 0.5;
-const SPAWN_Z = CHUNK_SIZE * 0.5;
-const SPAWN_Y = 1.62;
+function layoutSeedFromUrl(): number {
+  const q = new URLSearchParams(window.location.search).get("seed");
+  if (q === null || q === "") return LEVEL_LAYOUT_SEED;
+  const n = Number.parseInt(q, 10);
+  if (Number.isFinite(n)) return n >>> 0;
+  return LEVEL_LAYOUT_SEED;
+}
 
 /** Internal framebuffer scale (1 = match CSS viewport size; DPR applied separately). */
 const INTERNAL_RENDER_SCALE = 1;
@@ -61,11 +92,252 @@ const camera = new THREE.PerspectiveCamera(
   0.08,
   85,
 );
-camera.position.set(SPAWN_X, SPAWN_Y, SPAWN_Z);
 camera.layers.disable(1);
 
 scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.52));
 scene.add(new THREE.AmbientLight(0xfff0dc, 0.38));
+
+function makeKeyMesh(): THREE.Object3D {
+  const g = new THREE.Group();
+  const brass = new THREE.MeshStandardMaterial({
+    color: 0xd4af37,
+    metalness: 0.88,
+    roughness: 0.22,
+    emissive: 0x2a1a06,
+    emissiveIntensity: 0.28,
+  });
+  const brassDark = new THREE.MeshStandardMaterial({
+    color: 0x9a8028,
+    metalness: 0.82,
+    roughness: 0.32,
+    emissive: 0x1a1204,
+    emissiveIntensity: 0.12,
+  });
+
+  const bowR = 0.2;
+  const bowTube = 0.052;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(bowR, bowTube, 14, 36), brass);
+  ring.rotation.x = Math.PI / 2;
+  g.add(ring);
+
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.065, 0.08, 12),
+    brass,
+  );
+  collar.position.y = -bowR - 0.02;
+  g.add(collar);
+
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.055), brassDark);
+  shaft.position.y = -bowR - 0.22;
+  g.add(shaft);
+
+  const bitShank = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.05), brassDark);
+  bitShank.position.y = -bowR - 0.42;
+  g.add(bitShank);
+
+  const bitPlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.048), brassDark);
+  bitPlate.position.y = -bowR - 0.56;
+  g.add(bitPlate);
+
+  const toothGeo = new THREE.BoxGeometry(0.048, 0.095, 0.055);
+  const toothL = new THREE.Mesh(toothGeo, brassDark);
+  toothL.position.set(-0.042, -bowR - 0.62, 0.025);
+  g.add(toothL);
+  const toothR = new THREE.Mesh(toothGeo, brassDark);
+  toothR.position.set(0.042, -bowR - 0.62, 0.025);
+  g.add(toothR);
+
+  g.scale.setScalar(1.42);
+  return g;
+}
+
+/**
+ * Spawn the creature on open floor in the exit room (avoids desks / wall segments from procedural props).
+ */
+function pickMonsterSpawnXZ(chunkSolids: readonly number[]): { x: number; z: number } {
+  const S = CHUNK_SIZE;
+  const ox = LEVEL_EXIT_CX * S;
+  const oz = LEVEL_EXIT_CZ * S;
+  const half = MONSTER_HALF_XZ + 0.2;
+  const yLo = 0.1;
+  const yHi = 2.78;
+  const pad = 0.92;
+  const zMax = oz + S * 0.62;
+
+  for (let zi = 0; zi <= 10; zi++) {
+    for (let xi = 0; xi <= 10; xi++) {
+      const tx = ox + pad + (xi / 10) * (S - 2 * pad);
+      const tz = oz + pad + (zi / 10) * (zMax - oz - pad);
+      if (!circleIntersectsSolidsYRange(tx, tz, half, chunkSolids, yLo, yHi)) {
+        return { x: tx, z: tz };
+      }
+    }
+  }
+
+  let bx = ox + S * 0.5;
+  let bz = oz + S * 0.36;
+  for (let r = 0.3; r < 5; r += 0.28) {
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const tx = bx + Math.cos(ang) * r;
+      const tz = bz + Math.sin(ang) * r;
+      if (tx < ox + pad || tx > ox + S - pad || tz < oz + pad || tz > zMax) continue;
+      if (!circleIntersectsSolidsYRange(tx, tz, half, chunkSolids, yLo, yHi)) {
+        return { x: tx, z: tz };
+      }
+    }
+  }
+  return { x: bx, z: bz };
+}
+
+function refineMonsterSpawnIfOverlapping(
+  x: number,
+  z: number,
+  chunkSolids: readonly number[],
+): { x: number; z: number } {
+  const half = MONSTER_HALF_XZ + 0.18;
+  const yLo = 0.1;
+  const yHi = 2.78;
+  if (!circleIntersectsSolidsYRange(x, z, half, chunkSolids, yLo, yHi)) {
+    return { x, z };
+  }
+  for (let s = 0.22; s < 3.2; s += 0.22) {
+    for (let a = 0; a < 14; a++) {
+      const ang = (a / 14) * Math.PI * 2;
+      const tx = x + Math.cos(ang) * s;
+      const tz = z + Math.sin(ang) * s;
+      if (!circleIntersectsSolidsYRange(tx, tz, half, chunkSolids, yLo, yHi)) {
+        return { x: tx, z: tz };
+      }
+    }
+  }
+  return { x, z };
+}
+
+/** Hinged leaf + trim; pivot group rotates open — jamb stays fixed to the wall. */
+function buildExitDoorVisuals(): {
+  pivot: THREE.Group;
+  jamb: THREE.Group;
+} {
+  const pivot = new THREE.Group();
+
+  const wood = new THREE.MeshStandardMaterial({
+    color: 0x3d2e1c,
+    metalness: 0.18,
+    roughness: 0.72,
+  });
+  const woodDeep = new THREE.MeshStandardMaterial({
+    color: 0x2a1f12,
+    metalness: 0.12,
+    roughness: 0.78,
+  });
+  const metal = new THREE.MeshStandardMaterial({
+    color: 0xb8c0c8,
+    metalness: 0.75,
+    roughness: 0.35,
+  });
+  const jambMat = new THREE.MeshStandardMaterial({
+    color: 0xc4b89a,
+    metalness: 0.04,
+    roughness: 0.91,
+  });
+
+  const doorW = LEVEL_EXIT_DOOR_WIDTH;
+  const doorH = LEVEL_EXIT_DOOR_HEIGHT;
+  const doorCx = doorW * 0.5 - 0.02;
+  const doorCy = doorH * 0.5;
+  const leftX = 0;
+  const rightX = doorW;
+
+  const jamb = new THREE.Group();
+  const jambT = 0.09;
+  const jambDepth = 0.09;
+  const jambZ = -0.03;
+
+  const jLeft = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, doorH + 0.1, jambDepth),
+    jambMat,
+  );
+  jLeft.position.set(leftX - 0.07, doorCy, jambZ);
+  jamb.add(jLeft);
+
+  const jRight = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, doorH + 0.1, jambDepth),
+    jambMat,
+  );
+  jRight.position.set(rightX + 0.07, doorCy, jambZ);
+  jamb.add(jRight);
+
+  const jHead = new THREE.Mesh(
+    new THREE.BoxGeometry(rightX - leftX + 0.22, jambT, jambDepth),
+    jambMat,
+  );
+  jHead.position.set(
+    (leftX + rightX) * 0.5,
+    doorCy + doorH * 0.5 + jambT * 0.5 + 0.01,
+    jambZ,
+  );
+  jamb.add(jHead);
+
+  const doorLeaf = new THREE.Group();
+  doorLeaf.position.set(doorCx, doorCy, 0);
+
+  const main = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.1), wood);
+  doorLeaf.add(main);
+
+  const bevel = new THREE.Mesh(new THREE.BoxGeometry(doorW * 0.9, doorH * 0.9, 0.035), woodDeep);
+  bevel.position.z = 0.045;
+  doorLeaf.add(bevel);
+
+  const railY = doorH * 0.24;
+  const railGeo = new THREE.BoxGeometry(doorW * 0.78, 0.16, 0.02);
+  const railTop = new THREE.Mesh(railGeo, woodDeep);
+  railTop.position.set(0, railY, 0.058);
+  doorLeaf.add(railTop);
+  const railBot = new THREE.Mesh(railGeo, woodDeep);
+  railBot.position.set(0, -railY, 0.058);
+  doorLeaf.add(railBot);
+
+  const stile = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, doorH * 0.36, 0.018),
+    woodDeep,
+  );
+  stile.position.set(doorW * 0.1, -doorH * 0.02, 0.058);
+  doorLeaf.add(stile);
+
+  const hingeGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.075, 10);
+  for (let i = 0; i < 2; i++) {
+    const h = new THREE.Mesh(hingeGeo, metal);
+    h.rotation.z = Math.PI / 2;
+    const hy = -doorH * 0.5 + 0.42 + i * (doorH - 0.84);
+    h.position.set(-doorW * 0.5 + 0.04, hy, 0);
+    doorLeaf.add(h);
+  }
+
+  const knobX = doorW * 0.28;
+  const knobStem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.028, 0.034, 0.065, 10),
+    metal,
+  );
+  knobStem.rotation.x = Math.PI / 2;
+  knobStem.position.set(knobX, 0, 0.06);
+  doorLeaf.add(knobStem);
+
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.078, 14, 12), metal);
+  knob.position.set(knobX, 0, 0.098);
+  doorLeaf.add(knob);
+
+  const esc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.052, 0.052, 0.015, 16),
+    metal,
+  );
+  esc.rotation.x = Math.PI / 2;
+  esc.position.set(knobX, 0, 0.048);
+  doorLeaf.add(esc);
+
+  pivot.add(doorLeaf);
+  return { pivot, jamb };
+}
 
 async function bootstrap(): Promise<void> {
   let wallArtTextures: THREE.Texture[] = [];
@@ -76,18 +348,50 @@ async function bootstrap(): Promise<void> {
   }
 
   const mats = createBackroomsMaterials(wallArtTextures);
-  /**
-   * Radius 2, Manhattan 2 — diamond of ~13 sectors so adjacent rings load before you reach them
-   * (smoother than radius 1, cheaper than a full 5×5 square).
-   */
-  const world = new ChunkWorld(scene, mats, 2, 2);
+  const layoutSeed = layoutSeedFromUrl();
+  const derived = deriveLevel1Params(layoutSeed);
 
-const player = new PlayerController(camera, canvas);
-const ambience = new BackroomsAmbience();
-const thoughtOverlay = new ThoughtOverlay();
+  let world = new Level1World(scene, mats, layoutSeed, derived);
+  const horrorAudio = new Level1HorrorAudio();
+  let monster: Level1Monster | null = null;
 
-const hazmatReflection = createHazmatReflectionGroup();
-scene.add(hazmatReflection);
+  const keyMesh = makeKeyMesh();
+  keyMesh.position.copy(derived.keyWorld);
+  keyMesh.visible = false;
+  scene.add(keyMesh);
+  applyDebugKeyDoorXRay(keyMesh, resolveDebugKeyDoorXRayEnabled());
+
+  const pivotPos = new THREE.Vector3();
+  level1ExitDoorPivotPosition(pivotPos);
+  const { pivot: exitDoorPivot, jamb: exitDoorJamb } = buildExitDoorVisuals();
+  exitDoorJamb.position.copy(pivotPos);
+  exitDoorPivot.position.copy(pivotPos);
+  scene.add(exitDoorJamb);
+  scene.add(exitDoorPivot);
+  applyDebugKeyDoorXRay(exitDoorJamb, resolveDebugKeyDoorXRayEnabled());
+  applyDebugKeyDoorXRay(exitDoorPivot, resolveDebugKeyDoorXRayEnabled());
+  const EXIT_DOOR_OPEN_YAW = Math.PI * 0.52;
+  let exitDoorOpen01 = 0;
+
+  const spawnVec = new THREE.Vector3();
+  Level1World.spawnPosition(spawnVec);
+  camera.position.copy(spawnVec);
+  Level1World.applySpawnCameraRotation(camera);
+
+  const player = new PlayerController(camera, canvas);
+  const ambience = new BackroomsAmbience();
+  const thoughtOverlay = new ThoughtOverlay();
+
+  const hazmatReflection = createHazmatReflectionGroup();
+  scene.add(hazmatReflection);
+
+  let hasKey = false;
+  let keyVisible = false;
+  let exitDoorLockedDiscovered = false;
+  let firstRoomRoarFlickerEndTime = 0;
+  let prevRoarCeilingFlicker = false;
+  let gameEnded: "none" | "win" | "lose" = "none";
+  let catchTurnTimer = 0;
 
   const defaultVolPct = Math.round(DEFAULT_VOLUME_01 * 100);
   volSlider.value = String(defaultVolPct);
@@ -101,165 +405,474 @@ scene.add(hazmatReflection);
 
   let settingsOpen = false;
 
-function refreshHudEscHint(): void {
-  if (settingsOpen) {
-    hudEscHintEl.textContent = "Esc or Resume closes settings";
-    return;
+  function showObjectiveLine(text: string, ms: number): void {
+    objectiveLineEl.textContent = text;
+    objectiveLineEl.classList.remove("thought-hidden");
+    window.setTimeout(() => {
+      objectiveLineEl.classList.add("thought-hidden");
+    }, ms);
   }
-  if (player.controls.isLocked) {
-    hudEscHintEl.textContent = "Press Esc for settings";
-    return;
-  }
-  hudEscHintEl.textContent = "Esc opens settings";
-}
 
-function refreshSettingsDetailHint(): void {
-  if (settingsOpen) {
+  function refreshObjectivesOverlay(): void {
+    if (hasKey) objectivesTextEl.textContent = "ESCAPE";
+    else if (exitDoorLockedDiscovered) objectivesTextEl.textContent = "find key";
+    else objectivesTextEl.textContent = "Find the exit";
+  }
+
+  function hideEndScreens(): void {
+    endWinEl.classList.add("hidden");
+    endLoseEl.classList.add("hidden");
+    endWinEl.setAttribute("aria-hidden", "true");
+    endLoseEl.setAttribute("aria-hidden", "true");
+  }
+
+  function showWin(): void {
+    gameEnded = "win";
+    player.controls.unlock();
+    player.movementFrozen = true;
+    player.setCutsceneLookFrozen(false);
+    player.forcedYaw = null;
+    horrorAudio.setChaseMusic(false);
+    hideEndScreens();
+    endWinEl.classList.remove("hidden");
+    endWinEl.setAttribute("aria-hidden", "false");
+  }
+
+  function showLose(): void {
+    gameEnded = "lose";
+    player.controls.unlock();
+    player.movementFrozen = true;
+    player.setCutsceneLookFrozen(false);
+    player.forcedYaw = null;
+    horrorAudio.setChaseMusic(false);
+    hideEndScreens();
+    endLoseEl.classList.remove("hidden");
+    endLoseEl.setAttribute("aria-hidden", "false");
+  }
+
+  hideEndScreens();
+
+  function refreshHudEscHint(): void {
+    if (settingsOpen) {
+      hudEscHintEl.textContent = "Esc or Resume closes settings";
+      return;
+    }
+    if (player.controls.isLocked) {
+      hudEscHintEl.textContent = "Press Esc for settings";
+      return;
+    }
+    hudEscHintEl.textContent = "Esc opens settings";
+  }
+
+  function refreshSettingsDetailHint(): void {
+    if (settingsOpen) {
+      settingsDetailHintEl.textContent =
+        "Paused — adjust volume, mouse sensitivity, and mute below. Resume or Esc to close, then click the game view to continue.";
+      return;
+    }
+    if (player.controls.isLocked) {
+      settingsDetailHintEl.textContent =
+        "5×5 rooms. Reach the far exit — it is locked until you find the key. Shift sprint · Something wakes up after you take the key.";
+      return;
+    }
     settingsDetailHintEl.textContent =
-      "Paused — adjust volume, mouse sensitivity, and mute below. Resume or Esc to close, then click the game view to continue.";
-    return;
+      "Click the game view to look around (pointer lock). Esc opens this menu anytime.";
   }
-  if (player.controls.isLocked) {
+
+  function syncMuteButton(): void {
+    const m = ambience.getMuted();
+    muteBtn.textContent = m ? "Unmute" : "Mute";
+    muteBtn.dataset.muted = m ? "true" : "false";
+  }
+
+  function setVolumeLabel(): void {
+    volValue.textContent = `${volSlider.valueAsNumber}%`;
+  }
+
+  function openSettings(): void {
+    settingsOpen = true;
+    settingsEl.classList.remove("hidden");
+    settingsEl.setAttribute("aria-hidden", "false");
+    player.controls.unlock();
+    refreshHudEscHint();
+    refreshSettingsDetailHint();
+  }
+
+  function closeSettings(): void {
+    settingsOpen = false;
+    settingsEl.classList.add("hidden");
+    settingsEl.setAttribute("aria-hidden", "true");
+    refreshHudEscHint();
+    refreshSettingsDetailHint();
+  }
+
+  function toggleSettings(): void {
+    if (settingsOpen) closeSettings();
+    else openSettings();
+  }
+
+  function restartGame(): void {
+    footstepCooldown = 0;
+    monsterStepAcc = 0;
+    thoughtOverlay.reset();
+    player.controls.unlock();
+    player.movementFrozen = false;
+    player.setCutsceneLookFrozen(false);
+    player.forcedYaw = null;
+    hideEndScreens();
+    gameEnded = "none";
+    hasKey = false;
+    keyVisible = false;
+    exitDoorLockedDiscovered = false;
+    keyMesh.visible = false;
+    firstRoomRoarFlickerEndTime = 0;
+    prevRoarCeilingFlicker = false;
+    catchTurnTimer = 0;
+    horrorAudio.setChaseMusic(false);
+    refreshObjectivesOverlay();
+
+    world.dispose();
+    world = new Level1World(scene, mats, layoutSeed, derived);
+    Level1World.spawnPosition(spawnVec);
+    camera.position.copy(spawnVec);
+    Level1World.applySpawnCameraRotation(camera);
+
+    if (monster) {
+      scene.remove(monster.mesh);
+      monster = null;
+    }
+    applyDebugKeyDoorXRay(keyMesh, resolveDebugKeyDoorXRayEnabled());
+    applyDebugKeyDoorXRay(exitDoorJamb, resolveDebugKeyDoorXRayEnabled());
+    applyDebugKeyDoorXRay(exitDoorPivot, resolveDebugKeyDoorXRayEnabled());
+
+    keyMesh.position.copy(derived.keyWorld);
+
+    exitDoorOpen01 = 0;
+    exitDoorPivot.rotation.y = 0;
+
+    closeSettings();
     settingsDetailHintEl.textContent =
-      "WASD move · Shift sprint · Mouse look · Ambient sound while playing";
-    return;
+      "Game restarted — click the game view to enter · Esc opens settings";
   }
-  settingsDetailHintEl.textContent =
-    "Click the game view to look around (pointer lock). Esc opens this menu anytime.";
-}
 
-function syncMuteButton(): void {
-  const m = ambience.getMuted();
-  muteBtn.textContent = m ? "Unmute" : "Mute";
-  muteBtn.dataset.muted = m ? "true" : "false";
-}
+  canvas.addEventListener("click", () => {
+    if (settingsOpen) return;
+    if (gameEnded !== "none") return;
+    if (!player.controls.isLocked) player.controls.lock();
+  });
 
-function setVolumeLabel(): void {
-  volValue.textContent = `${volSlider.valueAsNumber}%`;
-}
+  player.controls.addEventListener("lock", () => {
+    if (settingsOpen) return;
+    refreshHudEscHint();
+    refreshSettingsDetailHint();
+    ambience.start();
+    ambience.prepareLevel1Horror(horrorAudio);
+    void horrorAudio.ensureBuffersLoaded();
+  });
+  player.controls.addEventListener("unlock", () => {
+    if (settingsOpen) return;
+    refreshHudEscHint();
+    refreshSettingsDetailHint();
+  });
 
-function openSettings(): void {
-  settingsOpen = true;
-  settingsEl.classList.remove("hidden");
-  settingsEl.setAttribute("aria-hidden", "false");
-  player.controls.unlock();
-  refreshHudEscHint();
-  refreshSettingsDetailHint();
-}
+  volSlider.addEventListener("input", () => {
+    setVolumeLabel();
+    ambience.setVolume01(volSlider.valueAsNumber / 100);
+    if (ambience.getMuted()) {
+      ambience.setMuted(false);
+      syncMuteButton();
+    }
+  });
 
-function closeSettings(): void {
-  settingsOpen = false;
-  settingsEl.classList.add("hidden");
-  settingsEl.setAttribute("aria-hidden", "true");
-  refreshHudEscHint();
-  refreshSettingsDetailHint();
-}
+  function setSensitivityLabel(): void {
+    sensValue.textContent = `${sensSlider.valueAsNumber}%`;
+  }
 
-function toggleSettings(): void {
-  if (settingsOpen) closeSettings();
-  else openSettings();
-}
+  sensSlider.addEventListener("input", () => {
+    setSensitivityLabel();
+    player.setMouseSensitivityPercent(sensSlider.valueAsNumber);
+  });
 
-function restartGame(): void {
-  footstepCooldown = 0;
-  thoughtOverlay.reset();
-  player.controls.unlock();
-  camera.position.set(SPAWN_X, SPAWN_Y, SPAWN_Z);
-  camera.rotation.set(0, 0, 0);
-  world.dispose();
-  world.update(camera.position.x, camera.position.z);
-  closeSettings();
-  settingsDetailHintEl.textContent =
-    "Game restarted — click the game view to enter · Esc opens settings";
-}
-
-canvas.addEventListener("click", () => {
-  if (settingsOpen) return;
-  if (!player.controls.isLocked) player.controls.lock();
-});
-
-player.controls.addEventListener("lock", () => {
-  if (settingsOpen) return;
-  refreshHudEscHint();
-  refreshSettingsDetailHint();
-  ambience.start();
-});
-player.controls.addEventListener("unlock", () => {
-  if (settingsOpen) return;
-  refreshHudEscHint();
-  refreshSettingsDetailHint();
-});
-
-volSlider.addEventListener("input", () => {
-  setVolumeLabel();
-  ambience.setVolume01(volSlider.valueAsNumber / 100);
-  if (ambience.getMuted()) {
-    ambience.setMuted(false);
+  muteBtn.addEventListener("click", () => {
+    ambience.toggleMuted();
     syncMuteButton();
+  });
+
+  restartBtn.addEventListener("click", () => {
+    restartGame();
+  });
+
+  resumeBtn.addEventListener("click", () => {
+    closeSettings();
+  });
+
+  window.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (e.code !== "Escape" || e.repeat) return;
+      e.preventDefault();
+      toggleSettings();
+    },
+    true,
+  );
+
+  function applyRendererDrawingBufferSize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const bw = Math.max(1, Math.floor(w * INTERNAL_RENDER_SCALE));
+    const bh = Math.max(1, Math.floor(h * INTERNAL_RENDER_SCALE));
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(bw, bh, false);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
   }
-});
 
-function setSensitivityLabel(): void {
-  sensValue.textContent = `${sensSlider.valueAsNumber}%`;
-}
+  window.addEventListener("resize", applyRendererDrawingBufferSize);
 
-sensSlider.addEventListener("input", () => {
-  setSensitivityLabel();
-  player.setMouseSensitivityPercent(sensSlider.valueAsNumber);
-});
+  const clock = new THREE.Clock();
 
-muteBtn.addEventListener("click", () => {
-  ambience.toggleMuted();
-  syncMuteButton();
-});
+  let footstepCooldown = 0;
+  let monsterStepAcc = 0;
 
-restartBtn.addEventListener("click", () => {
-  restartGame();
-});
+  function updateSettingsCoordsLine(): void {
+    const cell = ChunkWorld.cell(camera.position.x, camera.position.z);
+    settingsCoordsEl.textContent = `Sector ${cell.cx}, ${cell.cz} · ${world.loadedChunkCount} rooms · ceiling ${WALL_HEIGHT.toFixed(1)}m`;
+  }
 
-resumeBtn.addEventListener("click", () => {
-  closeSettings();
-});
+  function pointInExit(px: number, py: number, pz: number): boolean {
+    const a = derived.exitMin;
+    const b = derived.exitMax;
+    return (
+      px >= a.x &&
+      px <= b.x &&
+      py >= a.y &&
+      py <= b.y &&
+      pz >= a.z &&
+      pz <= b.z
+    );
+  }
 
-window.addEventListener(
-  "keydown",
-  (e: KeyboardEvent) => {
-    if (e.code !== "Escape" || e.repeat) return;
-    e.preventDefault();
-    toggleSettings();
-  },
-  true,
-);
+  /** Player is in the exit room, close to the south doorway, before the key exists. */
+  function isPlayerAtLockedExitDoor(px: number, py: number, pz: number): boolean {
+    if (py < 0.45 || py > 2.95) return false;
+    const flat = level1ExitDoorCollisionAABBs();
+    const minX = flat[0]!;
+    const minZ = flat[2]!;
+    const maxX = flat[3]!;
+    const padX = 0.55;
+    const depthNorth = 2.85;
+    return (
+      px >= minX - padX &&
+      px <= maxX + padX &&
+      pz >= minZ - depthNorth &&
+      pz <= minZ + 0.42
+    );
+  }
 
-function applyRendererDrawingBufferSize(): void {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  const bw = Math.max(1, Math.floor(w * INTERNAL_RENDER_SCALE));
-  const bh = Math.max(1, Math.floor(h * INTERNAL_RENDER_SCALE));
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  renderer.setSize(bw, bh, false);
-  canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
-}
+  function tick(): void {
+    const timeSec = performance.now() * 0.001;
 
-window.addEventListener("resize", applyRendererDrawingBufferSize);
+    if (settingsOpen) {
+      clock.getDelta();
+      world.syncFrameDerivedCaches();
+      world.updateCeilingAnimations(timeSec, false, null, null);
+      ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
+      ambience.updateCeilingFanProximity(
+        world.getCeilingFanWorldPositions(),
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+      );
+      updateHazmatReflection(camera, hazmatReflection);
+      updateSettingsCoordsLine();
+      thoughtOverlay.update(
+        0,
+        camera,
+        world.getThoughtProbes(),
+        world.getDeskPhoneRecords(),
+        timeSec,
+        thoughtLineEl,
+        false,
+      );
+      renderer.render(scene, camera);
+      incrementMirrorRenderGen();
+      requestAnimationFrame(tick);
+      return;
+    }
 
-const clock = new THREE.Clock();
-
-/** Time until the next footstep while moving (walk / sprint cadence). */
-let footstepCooldown = 0;
-
-function updateSettingsCoordsLine(): void {
-  const cell = ChunkWorld.cell(camera.position.x, camera.position.z);
-  settingsCoordsEl.textContent = `Sector ${cell.cx}, ${cell.cz} · loaded ${world.loadedChunkCount} areas · ceiling ${WALL_HEIGHT.toFixed(1)}m`;
-}
-
-function tick(): void {
-  if (settingsOpen) {
-    clock.getDelta();
+    const dt = Math.min(clock.getDelta(), 0.05);
+    world.update(camera.position.x, camera.position.z);
     world.syncFrameDerivedCaches();
-    world.updateCeilingAnimations(performance.now() * 0.001);
+    const roarCeilingFlicker =
+      firstRoomRoarFlickerEndTime > 0 && timeSec < firstRoomRoarFlickerEndTime;
+    if (prevRoarCeilingFlicker && !roarCeilingFlicker) {
+      world.restoreCeilingAfterIntroRoarFlicker();
+    }
+    prevRoarCeilingFlicker = roarCeilingFlicker;
+    world.updateCeilingAnimations(
+      timeSec,
+      roarCeilingFlicker,
+      gameEnded === "none" && monster ? monster.x : null,
+      gameEnded === "none" && monster ? monster.z : null,
+    );
+
+    const chunkSolids = world.getCollisionAABBs();
+    const exitDoorExtra = hasKey ? [] : level1ExitDoorCollisionAABBs();
+    const solids =
+      exitDoorExtra.length === 0 ? chunkSolids : [...chunkSolids, ...exitDoorExtra];
+
+    if (gameEnded === "none") {
+      const { moveDist, sprint } = player.update(dt, () => solids);
+
+      if (
+        player.controls.isLocked &&
+        !exitDoorLockedDiscovered &&
+        !hasKey &&
+        isPlayerAtLockedExitDoor(
+          camera.position.x,
+          camera.position.y,
+          camera.position.z,
+        )
+      ) {
+        exitDoorLockedDiscovered = true;
+        keyVisible = true;
+        keyMesh.visible = true;
+        refreshObjectivesOverlay();
+        showObjectiveLine("Locked — I need a key.", 4000);
+      }
+
+      if (keyVisible) {
+        keyMesh.position.y = derived.keyWorld.y + Math.sin(timeSec * 2.1) * 0.08;
+        keyMesh.rotation.y = timeSec * 0.9;
+        const kdx = keyMesh.position.x - camera.position.x;
+        const kdz = keyMesh.position.z - camera.position.z;
+        if (Math.hypot(kdx, kdz) < 1.58) {
+          hasKey = true;
+          keyVisible = false;
+          keyMesh.visible = false;
+          ambience.playKeyChaChing();
+          horrorAudio.playFirstRoomExit();
+          firstRoomRoarFlickerEndTime =
+            timeSec + horrorAudio.firstRoomExitFlickerDurationSec();
+          showObjectiveLine("OMG what was that?!", 4200);
+          window.setTimeout(() => {
+            if (gameEnded === "none") {
+              showObjectiveLine(
+                "The exit door should open now — get to the far corner.",
+                4800,
+              );
+            }
+          }, 3800);
+          let spawn = pickMonsterSpawnXZ(chunkSolids);
+          spawn = refineMonsterSpawnIfOverlapping(spawn.x, spawn.z, chunkSolids);
+          monster = new Level1Monster(layoutSeed, spawn.x, spawn.z);
+          monster.mesh.position.set(monster.x, 0, monster.z);
+          monster.onDeaggro = () => horrorAudio.setChaseMusic(false);
+          scene.add(monster.mesh);
+          applyDebugMonsterXRay(monster.mesh, resolveDebugMonsterXRayEnabled());
+          refreshObjectivesOverlay();
+        }
+      }
+
+      const monsterDoorExtra = hasKey ? [] : level1ExitDoorCollisionAABBs();
+      const monsterSolids =
+        monsterDoorExtra.length === 0
+          ? chunkSolids
+          : [...chunkSolids, ...monsterDoorExtra];
+
+      let mOut: { dist: number; moveDist: number; playerCaught: boolean } | null =
+        null;
+      if (monster) {
+        mOut = monster.update(
+          dt,
+          camera.position.x,
+          camera.position.z,
+          monsterSolids,
+        );
+
+        if (monster.consumeAggroEnter()) {
+          horrorAudio.playAggroYell();
+          horrorAudio.setChaseMusic(true);
+        }
+
+        horrorAudio.tickMonsterEncounterMix(mOut.dist, monster.aggro);
+        horrorAudio.updateGrunts(dt, mOut.dist, monster.aggro);
+
+        if (mOut.dist < CHUNK_SIZE * 1.02 && mOut.moveDist > 0.003) {
+          monsterStepAcc += mOut.moveDist;
+          const stepNeed = monster.aggro ? 0.31 : 0.46;
+          if (monsterStepAcc >= stepNeed) {
+            monsterStepAcc = 0;
+            horrorAudio.playMonsterFootstep(monster.aggro);
+          }
+        } else {
+          monsterStepAcc = 0;
+        }
+
+        if (monster.catchPhase === "turn" || monster.catchPhase === "lunge") {
+          player.movementFrozen = true;
+        }
+        if (monster.catchPhase === "turn") {
+          player.setCutsceneLookFrozen(true);
+          const dx = monster.x - camera.position.x;
+          const dz = monster.z - camera.position.z;
+          player.forcedYaw = Math.atan2(dx, dz);
+          catchTurnTimer += dt;
+          let dy = player.forcedYaw - camera.rotation.y;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          if (catchTurnTimer > 0.35 && Math.abs(dy) < 0.14) {
+            monster.beginLunge();
+            catchTurnTimer = 0;
+            player.forcedYaw = null;
+            player.setCutsceneLookFrozen(true);
+          }
+        }
+        if (monster.catchPhase === "lunge") {
+          player.setCutsceneLookFrozen(true);
+        }
+      } else {
+        monsterStepAcc = 0;
+        horrorAudio.updateGrunts(dt, 999, false);
+      }
+
+      if (
+        monster &&
+        mOut &&
+        (mOut.playerCaught || monster.catchPhase === "done")
+      ) {
+        showLose();
+      } else if (
+        hasKey &&
+        pointInExit(camera.position.x, camera.position.y, camera.position.z)
+      ) {
+        showWin();
+      }
+
+      const moving = moveDist > 0.004;
+      if (moving && player.controls.isLocked) {
+        footstepCooldown -= dt;
+        if (footstepCooldown <= 0) {
+          ambience.playFootstep(sprint);
+          footstepCooldown = sprint
+            ? 0.28 + Math.random() * 0.05
+            : 0.4 + Math.random() * 0.09;
+        }
+      } else {
+        footstepCooldown = 0;
+      }
+    } else {
+      keyMesh.rotation.y = timeSec * 0.9;
+    }
+
+    if (hasKey && exitDoorOpen01 < 1) {
+      exitDoorOpen01 = Math.min(1, exitDoorOpen01 + dt / 0.42);
+      exitDoorPivot.rotation.y = exitDoorOpen01 * EXIT_DOOR_OPEN_YAW;
+    }
+
+    updateSettingsCoordsLine();
+
     ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
     ambience.updateCeilingFanProximity(
       world.getCeilingFanWorldPositions(),
@@ -267,74 +880,28 @@ function tick(): void {
       camera.position.y,
       camera.position.z,
     );
+
     updateHazmatReflection(camera, hazmatReflection);
-    updateSettingsCoordsLine();
+
     thoughtOverlay.update(
-      0,
+      dt,
       camera,
       world.getThoughtProbes(),
       world.getDeskPhoneRecords(),
-      performance.now() * 0.001,
+      timeSec,
       thoughtLineEl,
-      false,
+      player.controls.isLocked && gameEnded === "none",
     );
+
     renderer.render(scene, camera);
     incrementMirrorRenderGen();
     requestAnimationFrame(tick);
-    return;
   }
 
-  const dt = Math.min(clock.getDelta(), 0.05);
-  world.update(camera.position.x, camera.position.z);
-  world.syncFrameDerivedCaches();
-  world.updateCeilingAnimations(performance.now() * 0.001);
-  const { moveDist, sprint } = player.update(dt, () =>
-    world.getCollisionAABBs(),
-  );
-
-  const moving = moveDist > 0.004;
-  if (moving && player.controls.isLocked) {
-    footstepCooldown -= dt;
-    if (footstepCooldown <= 0) {
-      ambience.playFootstep(sprint);
-      footstepCooldown = sprint
-        ? 0.26 + Math.random() * 0.05
-        : 0.37 + Math.random() * 0.09;
-    }
-  } else {
-    footstepCooldown = 0;
-  }
-
-  updateSettingsCoordsLine();
-
-  ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
-  ambience.updateCeilingFanProximity(
-    world.getCeilingFanWorldPositions(),
-    camera.position.x,
-    camera.position.y,
-    camera.position.z,
-  );
-
-  updateHazmatReflection(camera, hazmatReflection);
-
-  thoughtOverlay.update(
-    dt,
-    camera,
-    world.getThoughtProbes(),
-    world.getDeskPhoneRecords(),
-    performance.now() * 0.001,
-    thoughtLineEl,
-    player.controls.isLocked,
-  );
-
-  renderer.render(scene, camera);
-  incrementMirrorRenderGen();
-  requestAnimationFrame(tick);
-}
-
-syncMuteButton();
+  syncMuteButton();
   refreshHudEscHint();
   refreshSettingsDetailHint();
+  refreshObjectivesOverlay();
   world.update(camera.position.x, camera.position.z);
   applyRendererDrawingBufferSize();
   requestAnimationFrame(tick);

@@ -8,10 +8,28 @@
   </head>
   <body>
     <div id="ui">
+      <div id="objectives-overlay" class="objectives-overlay" aria-live="polite">
+        <p class="objectives-overlay__label">Objective</p>
+        <p class="objectives-overlay__text" id="objectives-text">find key</p>
+      </div>
+      <p id="objective-line" class="thought-line thought-hidden objective-line" aria-live="polite"></p>
       <p id="thought-line" class="thought-line thought-hidden" aria-live="polite"></p>
       <div id="hud">
-        <p class="title">Back Rooms</p>
         <p class="hint hud-esc-hint" id="hud-esc-hint">Esc opens settings</p>
+      </div>
+    </div>
+    <div id="end-win" class="end-screen hidden" aria-hidden="true" role="dialog">
+      <div class="end-panel">
+        <h2>You escaped</h2>
+        <p>You reached the exit with the key.</p>
+        <p class="end-hint">Esc → Restart game, or close settings after resume.</p>
+      </div>
+    </div>
+    <div id="end-lose" class="end-screen hidden" aria-hidden="true" role="dialog">
+      <div class="end-panel end-panel--lose">
+        <h2>Lost</h2>
+        <p>It caught you.</p>
+        <p class="end-hint">Esc → Restart game</p>
       </div>
     </div>
     <div id="settings" class="hidden" aria-hidden="true">

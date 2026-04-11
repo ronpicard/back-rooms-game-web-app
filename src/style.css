@@ -26,6 +26,38 @@ body {
   z-index: 2;
 }
 
+.objectives-overlay {
+  position: absolute;
+  left: 1rem;
+  top: max(1rem, env(safe-area-inset-top, 0px));
+  margin: 0;
+  padding: 0.5rem 0.85rem 0.6rem;
+  max-width: min(220px, 52vw);
+  border-radius: 6px;
+  background: rgba(8, 7, 5, 0.42);
+  border: 1px solid rgba(200, 180, 140, 0.18);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+}
+
+.objectives-overlay__label {
+  margin: 0 0 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(185, 168, 130, 0.72);
+}
+
+.objectives-overlay__text {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  color: rgba(245, 228, 195, 0.95);
+  text-shadow: 0 0 14px rgba(0, 0, 0, 0.85);
+}
+
 .thought-line {
   position: absolute;
   left: 50%;
@@ -48,6 +80,10 @@ body {
   opacity: 0;
 }
 
+.objective-line {
+  top: max(3.1rem, calc(env(safe-area-inset-top, 0px) + 2.4rem));
+}
+
 .thought-line:not(.thought-hidden):empty {
   opacity: 0;
 }
@@ -63,15 +99,8 @@ body {
   max-width: min(420px, 92vw);
 }
 
-#hud .title {
-  margin: 0 0 0.35rem;
-  font-size: 1.05rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 #hud .hint {
-  margin: 0.2rem 0 0;
+  margin: 0;
   font-size: 0.85rem;
   line-height: 1.35;
   color: rgba(220, 200, 160, 0.75);
@@ -196,4 +225,56 @@ body {
   font-size: 0.78rem;
   line-height: 1.4;
   color: rgba(170, 155, 125, 0.65);
+}
+
+.end-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(6, 4, 2, 0.88);
+  pointer-events: none;
+}
+
+.end-screen.hidden {
+  display: none;
+}
+
+.end-panel {
+  max-width: 22rem;
+  padding: 1.5rem 1.65rem;
+  border-radius: 10px;
+  text-align: center;
+  background: linear-gradient(165deg, #2a2418 0%, #14110c 100%);
+  border: 1px solid rgba(200, 170, 100, 0.28);
+  color: rgba(238, 220, 185, 0.95);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+
+.end-panel--lose {
+  border-color: rgba(160, 60, 45, 0.45);
+  background: linear-gradient(165deg, #2a1814 0%, #140a08 100%);
+}
+
+.end-panel h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.end-panel p {
+  margin: 0.4rem 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: rgba(210, 190, 155, 0.88);
+}
+
+.end-panel .end-hint {
+  margin-top: 1rem;
+  font-size: 0.78rem;
+  color: rgba(170, 150, 120, 0.65);
 }

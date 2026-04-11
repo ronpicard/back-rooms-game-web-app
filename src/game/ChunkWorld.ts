@@ -84,9 +84,12 @@ export class ChunkWorld {
     return this.active.size;
   }
 
-  updateCeilingAnimations(timeSec: number): void {
+  updateCeilingAnimations(
+    timeSec: number,
+    roarFlickerAllChunks = false,
+  ): void {
     for (const g of this.active.values()) {
-      updateCeilingLightAnimations(g, timeSec);
+      updateCeilingLightAnimations(g, timeSec, roarFlickerAllChunks);
       updateCeilingFanAnimations(g, timeSec);
     }
   }
