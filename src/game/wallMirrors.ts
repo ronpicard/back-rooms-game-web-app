@@ -5,8 +5,8 @@ import type { ThoughtProbe } from "./thoughtOverlay";
 import { HAZMAT_REFLECTION_LAYER } from "./hazmatReflection";
 import { wrapMirrorReflectorForPerf } from "./mirrorReflectorPerf";
 import {
-  pickWallPreferSparse,
   sampleAlongWallHang,
+  wallsOrderedSparseFirst,
   type WallHangSlots,
 } from "./wallHangPlacement";
 
@@ -148,8 +148,6 @@ export function appendWallMirrors(
   }) as WallHangSlots;
 
   for (let m = 0; m < count; m++) {
-    const wall = pickWallPreferSparse(rnd, wallHangSlots);
-    const mirrorY = 1.48 + rnd() * 0.38;
     const shape = shapes[Math.floor(rnd() * shapes.length)]!;
     const made = makeReflectorGeometry(shape, rnd);
     const { geometry, frameThickness } = made;
@@ -172,14 +170,44 @@ export function appendWallMirrors(
         : made.circle!.radius * sx;
     const halfSpanAlong = halfSpanGlass + frameT * 1.25 + 0.05;
 
-    const along = sampleAlongWallHang(
-      rnd,
-      S,
-      wall,
-      halfSpanAlong,
-      wallHangSlots,
-    );
-    wallHangSlots[wall]!.push({ at: along, halfSpan: halfSpanAlong });
+    const halfYMirror =
+      shape === "rect" && made.rectWH
+        ? made.rectWH.h * 0.5 + frameT * 1.4
+        : made.circle!.radius * sy + frameT * 1.15;
+
+    let wall = 0;
+    let along = 0;
+    let mirrorY = 1.62;
+    let placed = false;
+    for (let yTry = 0; yTry < 16 && !placed; yTry++) {
+      mirrorY = 1.48 + rnd() * 0.38;
+      const yLo = mirrorY - halfYMirror;
+      const yHi = mirrorY + halfYMirror;
+      for (const w of wallsOrderedSparseFirst(rnd, wallHangSlots)) {
+        const u = sampleAlongWallHang(
+          rnd,
+          S,
+          w,
+          halfSpanAlong,
+          wallHangSlots,
+          yLo,
+          yHi,
+        );
+        if (u !== null) {
+          wall = w;
+          along = u;
+          wallHangSlots[wall]!.push({
+            at: along,
+            halfSpan: halfSpanAlong,
+            yLo,
+            yHi,
+          });
+          placed = true;
+          break;
+        }
+      }
+    }
+    if (!placed) continue;
 
     const glassTint = new THREE.Color("#b8c4cc");
     const reflector = new Reflector(geometry, {

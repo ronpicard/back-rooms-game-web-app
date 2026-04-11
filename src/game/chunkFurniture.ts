@@ -4,8 +4,8 @@ import type { BackroomsMaterials } from "./materials";
 import type { DeskPhoneRecord } from "./deskPhoneRing";
 import type { ThoughtProbe } from "./thoughtOverlay";
 import {
-  pickWallPreferSparse,
   sampleAlongWallHang,
+  wallsOrderedSparseFirst,
   type WallHangSlots,
 } from "./wallHangPlacement";
 
@@ -627,13 +627,39 @@ export function appendChunkFurniture(
   }) as WallHangSlots;
 
   for (let p = 0; p < numPhotos; p++) {
-    const wall = pickWallPreferSparse(rnd, wallHangSlots);
     const pw = 0.68 + rnd() * 0.52;
     const ph = 0.5 + rnd() * 0.42;
     const photoY = 1.48 + rnd() * 0.38;
     const halfSpanAlong = (pw + 0.08) * 0.5;
-    const along = sampleAlongWallHang(rnd, S, wall, halfSpanAlong, wallHangSlots);
-    wallHangSlots[wall]!.push({ at: along, halfSpan: halfSpanAlong });
+    const yLo = photoY - (ph + 0.08) * 0.5;
+    const yHi = photoY + (ph + 0.08) * 0.5;
+
+    let wall = 0;
+    let along: number | null = null;
+    for (const w of wallsOrderedSparseFirst(rnd, wallHangSlots)) {
+      const u = sampleAlongWallHang(
+        rnd,
+        S,
+        w,
+        halfSpanAlong,
+        wallHangSlots,
+        yLo,
+        yHi,
+      );
+      if (u !== null) {
+        wall = w;
+        along = u;
+        break;
+      }
+    }
+    if (along === null) continue;
+
+    wallHangSlots[wall]!.push({
+      at: along,
+      halfSpan: halfSpanAlong,
+      yLo,
+      yHi,
+    });
 
     const photoSeed = seed + p * 9973 + wall * 131;
     const artIdx =

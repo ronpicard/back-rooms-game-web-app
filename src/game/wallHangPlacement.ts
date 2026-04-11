@@ -7,7 +7,18 @@ const JAMB_CLEAR = 0.62;
 /** Minimum gap from chunk corner along the wall to the nearest edge of a wall item. */
 const CORNER_CLEAR = 0.82;
 
-export type WallHangSlot = { at: number; halfSpan: number };
+/** Minimum gap between wall hangings along the wall axis (meters). */
+const GAP_ALONG = 0.14;
+
+/** Minimum vertical gap between wall hangings when they share the same wall segment (meters). */
+const GAP_Y = 0.09;
+
+export type WallHangSlot = {
+  at: number;
+  halfSpan: number;
+  yLo: number;
+  yHi: number;
+};
 
 export type WallHangSlots = Record<number, WallHangSlot[]>;
 
@@ -32,6 +43,81 @@ function minNeighborDistance(
     m = Math.min(m, Math.abs(u - s.at));
   }
   return m;
+}
+
+function wallHangPairOverlaps(
+  at1: number,
+  half1: number,
+  yLo1: number,
+  yHi1: number,
+  at2: number,
+  half2: number,
+  yLo2: number,
+  yHi2: number,
+): boolean {
+  const alongSeparate = Math.abs(at1 - at2) >= half1 + half2 + GAP_ALONG;
+  if (alongSeparate) return false;
+  const ySeparate = yHi1 + GAP_Y <= yLo2 || yHi2 + GAP_Y <= yLo1;
+  if (ySeparate) return false;
+  return true;
+}
+
+export function wallHangOverlapsExisting(
+  at: number,
+  halfSpan: number,
+  yLo: number,
+  yHi: number,
+  wall: number,
+  slots: WallHangSlots | undefined,
+): boolean {
+  const list = slots?.[wall];
+  if (!list?.length) return false;
+  for (const s of list) {
+    if (
+      wallHangPairOverlaps(
+        at,
+        halfSpan,
+        yLo,
+        yHi,
+        s.at,
+        s.halfSpan,
+        s.yLo,
+        s.yHi,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walls with fewer items first; ties are shuffled so placement stays varied.
+ */
+export function wallsOrderedSparseFirst(
+  rnd: () => number,
+  slots: WallHangSlots,
+): number[] {
+  const walls = [0, 1, 2, 3];
+  walls.sort((a, b) => slots[a]!.length - slots[b]!.length);
+  let i = 0;
+  while (i < walls.length) {
+    let j = i + 1;
+    while (
+      j < walls.length &&
+      slots[walls[j]!]!.length === slots[walls[i]!]!.length
+    ) {
+      j++;
+    }
+    for (let k = j - 1; k > i; k--) {
+      const pick = i + Math.floor(rnd() * (k - i + 1));
+      const tmp = walls[k]!;
+      walls[k] = walls[pick]!;
+      walls[pick] = tmp;
+    }
+    i = j;
+  }
+  return walls;
 }
 
 /**
@@ -84,8 +170,8 @@ function sampleUniformInBands(rnd: () => number, bands: Bands): number | null {
 
 /**
  * Sample `along` the wall axis. Edges stay clear of corners and the doorway.
- * Overlap with other hangings is allowed; we bias toward positions farther from
- * existing centers so clusters are less frequent.
+ * Returned positions do not overlap existing slots in along-wall or vertical extent
+ * (within `GAP_ALONG` / `GAP_Y`). Returns null if no clear sample is found.
  */
 export function sampleAlongWallHang(
   rnd: () => number,
@@ -93,28 +179,43 @@ export function sampleAlongWallHang(
   wall: number,
   halfSpanAlongWall: number,
   slots: WallHangSlots | undefined,
-): number {
+  yLo: number,
+  yHi: number,
+): number | null {
   const pad = CORNER_CLEAR + halfSpanAlongWall;
   const uLo = pad;
   const uHi = S - pad;
-  if (uLo > uHi) return S * 0.5;
+  if (uLo > uHi) {
+    const u = S * 0.5;
+    return wallHangOverlapsExisting(u, halfSpanAlongWall, yLo, yHi, wall, slots)
+      ? null
+      : u;
+  }
 
   const { leftMax, rightMin } = doorExcludeHalf(halfSpanAlongWall, S);
   const bands = buildBands(uLo, uHi, leftMax, rightMin);
   if (bands.length === 0) {
-    return clamp(S * 0.5, uLo, uHi);
+    const u = clamp(S * 0.5, uLo, uHi);
+    return wallHangOverlapsExisting(u, halfSpanAlongWall, yLo, yHi, wall, slots)
+      ? null
+      : u;
   }
 
-  const spreadBias = 0.8;
-  const candidateCount = 28;
+  const candidateCount = 40;
+  const valid: number[] = [];
+  for (let i = 0; i < candidateCount; i++) {
+    const u = sampleUniformInBands(rnd, bands);
+    if (u === null) continue;
+    if (!wallHangOverlapsExisting(u, halfSpanAlongWall, yLo, yHi, wall, slots)) {
+      valid.push(u);
+    }
+  }
 
-  if (rnd() < spreadBias) {
-    let bestU = sampleUniformInBands(rnd, bands);
-    if (bestU === null) return clamp(S * 0.28, uLo, uHi);
+  if (valid.length > 0 && rnd() < 0.82) {
+    let bestU = valid[0]!;
     let bestD = minNeighborDistance(bestU, wall, slots);
-    for (let i = 1; i < candidateCount; i++) {
-      const u = sampleUniformInBands(rnd, bands);
-      if (u === null) continue;
+    for (let k = 1; k < valid.length; k++) {
+      const u = valid[k]!;
       const d = minNeighborDistance(u, wall, slots);
       if (d > bestD) {
         bestD = d;
@@ -124,8 +225,21 @@ export function sampleAlongWallHang(
     return bestU;
   }
 
-  const u = sampleUniformInBands(rnd, bands);
-  return u ?? clamp(S * 0.28, uLo, uHi);
+  if (valid.length > 0) {
+    return valid[Math.floor(rnd() * valid.length)]!;
+  }
+
+  for (let i = 0; i < 140; i++) {
+    const u = sampleUniformInBands(rnd, bands);
+    if (
+      u !== null &&
+      !wallHangOverlapsExisting(u, halfSpanAlongWall, yLo, yHi, wall, slots)
+    ) {
+      return u;
+    }
+  }
+
+  return null;
 }
 
 function clamp(x: number, lo: number, hi: number): number {
