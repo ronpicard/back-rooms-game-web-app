@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { BackroomsMaterials } from "./materials";
+import type { DeskPhoneRecord } from "./deskPhoneRing";
+import type { ThoughtProbe } from "./thoughtOverlay";
 import {
   pickWallPreferSparse,
   sampleAlongWallHang,
@@ -30,6 +32,81 @@ function spanClearsDoor1D(start: number, len: number, S: number): boolean {
   const a = start;
   const b = start + len;
   return b <= door0 || a >= door1;
+}
+
+/** Positions along a wall axis (x for north/south-facing sofas, z for east/west) that clear doorways. */
+function sofaAlongCandidates(sofaSpan: number, S: number): number[] {
+  const margin = 1.12;
+  const maxStart = S - margin - sofaSpan;
+  if (maxStart < margin) return [];
+  const step = 0.55;
+  const out: number[] = [];
+  for (let u = margin; u <= maxStart + 1e-6; u += step) {
+    const along = Math.min(u, maxStart);
+    if (spanClearsDoor1D(along, sofaSpan, S)) out.push(along);
+  }
+  return out;
+}
+
+function shuffleInPlace<T>(arr: T[], rnd: () => number): void {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+  }
+}
+
+/** Wall index 0–3: 0 = low Z, 1 = high Z, 2 = low X, 3 = high X (flush to perimeter). */
+function sofaAabbForWall(
+  wallPick: number,
+  along: number,
+  sofaW: number,
+  sofaD: number,
+  S: number,
+): Aabb2 | null {
+  if (wallPick === 0) {
+    if (!spanClearsDoor1D(along, sofaW, S)) return null;
+    const z0 = WALL_T;
+    return { minX: along, maxX: along + sofaW, minZ: z0, maxZ: z0 + sofaD };
+  }
+  if (wallPick === 1) {
+    if (!spanClearsDoor1D(along, sofaW, S)) return null;
+    const z1 = S - WALL_T;
+    return { minX: along, maxX: along + sofaW, minZ: z1 - sofaD, maxZ: z1 };
+  }
+  if (wallPick === 2) {
+    if (!spanClearsDoor1D(along, sofaW, S)) return null;
+    const x0 = WALL_T;
+    return { minX: x0, maxX: x0 + sofaD, minZ: along, maxZ: along + sofaW };
+  }
+  if (!spanClearsDoor1D(along, sofaW, S)) return null;
+  const x1 = S - WALL_T;
+  return { minX: x1 - sofaD, maxX: x1, minZ: along, maxZ: along + sofaW };
+}
+
+function pushSofaGeoms(
+  fabricGeoms: THREE.BufferGeometry[],
+  a: Aabb2,
+  wallPick: number,
+  seatY: number,
+  backH: number,
+  backT: number,
+): void {
+  const cxw = (a.minX + a.maxX) / 2;
+  const czz = (a.minZ + a.maxZ) / 2;
+  const baseG = new THREE.BoxGeometry(a.maxX - a.minX, seatY, a.maxZ - a.minZ);
+  baseG.translate(cxw, seatY / 2, czz);
+  fabricGeoms.push(baseG);
+  let bg: THREE.BoxGeometry;
+  if (wallPick <= 1) {
+    const backZ = wallPick === 0 ? a.minZ + backT / 2 : a.maxZ - backT / 2;
+    bg = new THREE.BoxGeometry(a.maxX - a.minX - 0.08, backH, backT);
+    bg.translate(cxw, seatY + backH / 2, backZ);
+  } else {
+    const backX = wallPick === 2 ? a.minX + backT / 2 : a.maxX - backT / 2;
+    bg = new THREE.BoxGeometry(backT, backH, a.maxZ - a.minZ - 0.08);
+    bg.translate(backX, seatY + backH / 2, czz);
+  }
+  fabricGeoms.push(bg);
 }
 
 function mulberry32(seed: number): () => number {
@@ -137,6 +214,10 @@ export function appendChunkFurniture(
   const oz = _cz * S;
   const rnd = mulberry32(seed ^ 0xf00dbeef);
   const coll: number[] = [];
+  const deskPhones = (group.userData.deskPhones ??= []) as DeskPhoneRecord[];
+  deskPhones.length = 0;
+  const thoughtProbes = (group.userData.thoughtProbes ??= []) as ThoughtProbe[];
+  thoughtProbes.length = 0;
 
   const obstacles2d = obstacleBoxes.map(boxXZ);
   const placed: Aabb2[] = [];
@@ -183,76 +264,45 @@ export function appendChunkFurniture(
   const plasticMat = mats.furniturePlastic;
   const miscMat = mats.furnitureMisc;
 
-  // --- Sofas along walls: 0–2 per chunk, flush to perimeter, never across doorway ---
-  const sofaRoll = rnd();
-  const sofaWant = sofaRoll < 0.24 ? 0 : sofaRoll < 0.76 ? 1 : 2;
+  // --- Sofas along perimeter walls: always 1–2 per chunk when a valid slot exists ---
+  const sofaWant = 1 + (rnd() < 0.38 ? 1 : 0);
   for (let sofaN = 0; sofaN < sofaWant; sofaN++) {
     const sofaW = 1.85 + rnd() * 0.35;
     const sofaD = 0.88;
     const sofaH = 0.78;
+    const seatY = 0.38;
+    const backH = 0.42;
+    const backT = 0.18;
+
+    const alongList = sofaAlongCandidates(sofaW, S);
+    if (alongList.length === 0) continue;
+
+    const wallOrder = [0, 1, 2, 3];
+    shuffleInPlace(wallOrder, rnd);
+
     let placedSofa = false;
-    for (let tryS = 0; tryS < 48 && !placedSofa; tryS++) {
-      const wallPick = Math.floor(rnd() * 4);
-      let a: Aabb2;
-      if (wallPick === 0) {
-        const z0 = WALL_T;
-        const z1 = z0 + sofaD;
-        const x0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
-        if (!spanClearsDoor1D(x0, sofaW, S)) continue;
-        a = { minX: x0, maxX: x0 + sofaW, minZ: z0, maxZ: z1 };
-      } else if (wallPick === 1) {
-        const z1 = S - WALL_T;
-        const z0 = z1 - sofaD;
-        const x0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
-        if (!spanClearsDoor1D(x0, sofaW, S)) continue;
-        a = { minX: x0, maxX: x0 + sofaW, minZ: z0, maxZ: z1 };
-      } else if (wallPick === 2) {
-        const x0 = WALL_T;
-        const x1 = x0 + sofaD;
-        const z0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
-        if (!spanClearsDoor1D(z0, sofaW, S)) continue;
-        a = { minX: x0, maxX: x1, minZ: z0, maxZ: z0 + sofaW };
-      } else {
-        const x1 = S - WALL_T;
-        const x0 = x1 - sofaD;
-        const z0 = 1.2 + rnd() * Math.max(0.5, S - sofaW - 2.4);
-        if (!spanClearsDoor1D(z0, sofaW, S)) continue;
-        a = { minX: x0, maxX: x1, minZ: z0, maxZ: z0 + sofaW };
+    for (const wallPick of wallOrder) {
+      if (placedSofa) break;
+      const candidates = [...alongList];
+      shuffleInPlace(candidates, rnd);
+      for (const along of candidates) {
+        const a = sofaAabbForWall(wallPick, along, sofaW, sofaD, S);
+        if (!a) continue;
+        if (!canPlaceFurniture(a, FURN_PAD + 0.05)) continue;
+        register(a, 0, sofaH);
+        pushSofaGeoms(fabricGeoms, a, wallPick, seatY, backH, backT);
+        const scx = (a.minX + a.maxX) / 2;
+        const scz = (a.minZ + a.maxZ) / 2;
+        thoughtProbes.push({
+          kind: "sofa",
+          seed: (seed ^ (sofaN + 1) * 0x9e3779b1) >>> 0,
+          x: ox + scx,
+          y: 0.52,
+          z: oz + scz,
+        });
+        placedSofa = true;
+        break;
       }
-
-      if (!canPlaceFurniture(a, FURN_PAD + 0.05)) continue;
-
-      register(a, 0, sofaH);
-      placedSofa = true;
-      const cxw = (a.minX + a.maxX) / 2;
-      const czz = (a.minZ + a.maxZ) / 2;
-      const seatY = 0.38;
-      const backH = 0.42;
-      const baseG = new THREE.BoxGeometry(a.maxX - a.minX, seatY, a.maxZ - a.minZ);
-      baseG.translate(cxw, seatY / 2, czz);
-      fabricGeoms.push(baseG);
-      const backT = 0.18;
-      let bg: THREE.BoxGeometry;
-      if (wallPick <= 1) {
-        const backZ =
-          wallPick === 0 ? a.minZ + backT / 2 : a.maxZ - backT / 2;
-        bg = new THREE.BoxGeometry(
-          a.maxX - a.minX - 0.08,
-          backH,
-          backT,
-        );
-        bg.translate(cxw, seatY + backH / 2, backZ);
-      } else {
-        const backX =
-          wallPick === 2 ? a.minX + backT / 2 : a.maxX - backT / 2;
-        bg = new THREE.BoxGeometry(
-          backT,
-          backH,
-          a.maxZ - a.minZ - 0.08,
-        );
-        bg.translate(backX, seatY + backH / 2, czz);
-      }
-      fabricGeoms.push(bg);
     }
   }
 
@@ -465,17 +515,25 @@ export function appendChunkFurniture(
         metalGeoms.push(base);
       }
       if (hasPhone) {
+        const phx = px + dHalfX * 0.5;
+        const phy = top + 0.01 * deskScale;
+        const phz = pz + dHalfZ * 0.45;
         const ph = new THREE.BoxGeometry(
           0.06 * deskScale,
           0.01 * deskScale,
           0.11 * deskScale,
         );
-        ph.translate(
-          px + dHalfX * 0.5,
-          top + 0.01 * deskScale,
-          pz + dHalfZ * 0.45,
-        );
+        ph.translate(phx, phy, phz);
         miscGeoms.push(ph);
+        deskPhones.push({
+          cx: _cx,
+          cz: _cz,
+          idx: deskPhones.length,
+          x: ox + phx,
+          y: phy,
+          z: oz + phz,
+          seed: (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0x9e3779b9) >>> 0,
+        });
       }
       if (hasPaper) {
         const pg = new THREE.BoxGeometry(
@@ -503,6 +561,14 @@ export function appendChunkFurniture(
         );
         plasticGeoms.push(pen);
       }
+
+      thoughtProbes.push({
+        kind: "desk",
+        seed: (seed ^ (d + 3) * 0x85ebca6b) >>> 0,
+        x: ox + px,
+        y: deskH * 0.88,
+        z: oz + pz,
+      });
 
       placedDesk = true;
     }
@@ -616,6 +682,13 @@ export function appendChunkFurniture(
     }
 
     group.add(g);
+    thoughtProbes.push({
+      kind: "picture",
+      seed: photoSeed >>> 0,
+      x: ox + g.position.x,
+      y: g.position.y,
+      z: oz + g.position.z,
+    });
   }
 
   const fg = new THREE.Group();

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { BackroomsMaterials } from "./materials";
 import { appendChunkFurniture } from "./chunkFurniture";
+import { appendCeilingFans } from "./ceilingFans";
 import { appendWallMirrors } from "./wallMirrors";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 
@@ -576,6 +577,8 @@ export function buildChunkGroup(
 
   appendWallMirrors(group, cx, cz, mats, CHUNK_SIZE, hash2(cx, cz));
 
+  appendCeilingFans(group, cx, cz, mats, CHUNK_SIZE);
+
   addCeilingLighting(group, cx, cz, mats);
 
   return group;
@@ -598,4 +601,7 @@ export function disposeChunkGroup(group: THREE.Group): void {
   }
   group.userData.disposeMaterials = undefined;
   group.userData.ceilingHorrorFlicker = undefined;
+  group.userData.ceilingFanWorldPositions = undefined;
+  group.userData.ceilingFanSpinners = undefined;
+  group.userData.thoughtProbes = undefined;
 }

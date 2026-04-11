@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import type { BackroomsMaterials } from "./materials";
+import type { ThoughtProbe } from "./thoughtOverlay";
 import { HAZMAT_REFLECTION_LAYER } from "./hazmatReflection";
 import {
   pickWallPreferSparse,
@@ -124,6 +125,9 @@ export function appendWallMirrors(
   S: number,
   seed: number,
 ): void {
+  const ox = _cx * S;
+  const oz = _cz * S;
+  const thoughtProbes = (group.userData.thoughtProbes ??= []) as ThoughtProbe[];
   const rnd = mulberry32(seed ^ 0x51a9beef);
   const inset = WALL_T + 0.024;
 
@@ -179,10 +183,10 @@ export function appendWallMirrors(
     const glassTint = new THREE.Color("#b8c4cc");
     const reflector = new Reflector(geometry, {
       color: glassTint,
-      textureWidth: 640,
-      textureHeight: 640,
+      textureWidth: 256,
+      textureHeight: 256,
       clipBias: 0.003,
-      multisample: 2,
+      multisample: 0,
     });
     reflector.name = `wallMirror:${shape}`;
     reflector.layers.enable(0);
@@ -239,5 +243,13 @@ export function appendWallMirrors(
 
     root.add(inner);
     group.add(root);
+
+    thoughtProbes.push({
+      kind: "mirror",
+      seed: (seed ^ (m + 1) * 0x27d4eb2d) >>> 0,
+      x: ox + root.position.x,
+      y: root.position.y,
+      z: oz + root.position.z,
+    });
   }
 }

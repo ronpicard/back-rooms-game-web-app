@@ -6,6 +6,9 @@ import {
   disposeChunkGroup,
   updateCeilingLightAnimations,
 } from "./chunkBuilder";
+import { updateCeilingFanAnimations } from "./ceilingFans";
+import type { DeskPhoneRecord } from "./deskPhoneRing";
+import type { ThoughtProbe } from "./thoughtOverlay";
 
 function chunkKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
@@ -14,6 +17,9 @@ function chunkKey(cx: number, cz: number): string {
 export class ChunkWorld {
   private readonly active = new Map<string, THREE.Group>();
   private readonly collisionScratch: number[] = [];
+  private readonly ceilingFanPosScratch: number[] = [];
+  private readonly thoughtProbeScratch: ThoughtProbe[] = [];
+  private readonly deskPhoneScratch: DeskPhoneRecord[] = [];
 
   /**
    * @param maxManhattan — if set (e.g. `3` with `loadRadius` 2), skip far corners of the square
@@ -81,7 +87,31 @@ export class ChunkWorld {
   updateCeilingAnimations(timeSec: number): void {
     for (const g of this.active.values()) {
       updateCeilingLightAnimations(g, timeSec);
+      updateCeilingFanAnimations(g, timeSec);
     }
+  }
+
+  /**
+   * Refreshes fan positions, desk phones, and thought probes in one pass over loaded chunks.
+   * Call once per frame before `getCeilingFanWorldPositions`, `getDeskPhoneRecords`, or `getThoughtProbes`.
+   */
+  syncFrameDerivedCaches(): void {
+    this.ceilingFanPosScratch.length = 0;
+    this.thoughtProbeScratch.length = 0;
+    this.deskPhoneScratch.length = 0;
+    for (const g of this.active.values()) {
+      const fan = g.userData.ceilingFanWorldPositions as number[] | undefined;
+      if (fan?.length) this.ceilingFanPosScratch.push(...fan);
+      const tp = g.userData.thoughtProbes as ThoughtProbe[] | undefined;
+      if (tp?.length) this.thoughtProbeScratch.push(...tp);
+      const dp = g.userData.deskPhones as DeskPhoneRecord[] | undefined;
+      if (dp?.length) this.deskPhoneScratch.push(...dp);
+    }
+  }
+
+  /** Flat world-space xyz triples (valid after `syncFrameDerivedCaches`). */
+  getCeilingFanWorldPositions(): readonly number[] {
+    return this.ceilingFanPosScratch;
   }
 
   /** Merged world-space solid AABBs for all loaded chunks (reused buffer; read-only until next call). */
@@ -92,5 +122,15 @@ export class ChunkWorld {
       if (part) this.collisionScratch.push(...part);
     }
     return this.collisionScratch;
+  }
+
+  /** Desk phones (valid after `syncFrameDerivedCaches`). */
+  getDeskPhoneRecords(): readonly DeskPhoneRecord[] {
+    return this.deskPhoneScratch;
+  }
+
+  /** Interior monologue probe points (valid after `syncFrameDerivedCaches`). */
+  getThoughtProbes(): readonly ThoughtProbe[] {
+    return this.thoughtProbeScratch;
   }
 }

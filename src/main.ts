@@ -9,6 +9,7 @@ import {
   updateHazmatReflection,
 } from "./game/hazmatReflection";
 import { loadWallArtTextures } from "./game/loadWallArt";
+import { ThoughtOverlay } from "./game/thoughtOverlay";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#c")!;
 const hudEscHintEl = document.querySelector<HTMLParagraphElement>("#hud-esc-hint")!;
@@ -28,18 +29,26 @@ const sensValue =
 const muteBtn = document.querySelector<HTMLButtonElement>("#mute-btn")!;
 const restartBtn = document.querySelector<HTMLButtonElement>("#restart-btn")!;
 const resumeBtn = document.querySelector<HTMLButtonElement>("#resume-btn")!;
+const thoughtLineEl =
+  document.querySelector<HTMLParagraphElement>("#thought-line")!;
 
 const SPAWN_X = CHUNK_SIZE * 0.5;
 const SPAWN_Z = CHUNK_SIZE * 0.5;
 const SPAWN_Y = 1.62;
 
+/** Internal framebuffer scale (1 = full res). Lower = faster, slightly softer image. */
+const INTERNAL_RENDER_SCALE = 0.72;
+/** Cap device pixel ratio so 4K/Retina does not multiply cost too aggressively. */
+const MAX_PIXEL_RATIO = 1.2;
+
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: true,
+  antialias: false,
   powerPreference: "high-performance",
+  stencil: false,
+  depth: true,
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = false;
 
@@ -51,7 +60,7 @@ const camera = new THREE.PerspectiveCamera(
   72,
   window.innerWidth / window.innerHeight,
   0.08,
-  120,
+  85,
 );
 camera.position.set(SPAWN_X, SPAWN_Y, SPAWN_Z);
 camera.layers.disable(1);
@@ -68,11 +77,12 @@ async function bootstrap(): Promise<void> {
   }
 
   const mats = createBackroomsMaterials(wallArtTextures);
-  /** Radius 2 with Manhattan cap 3 → 21 sectors (full 5×5 minus four corners). More than 3×3, lighter than 25. */
-  const world = new ChunkWorld(scene, mats, 2, 3);
+  /** Radius 2, Manhattan 2 → fewer sectors than cap 3; less geometry / mirrors loaded at once. */
+  const world = new ChunkWorld(scene, mats, 2, 2);
 
 const player = new PlayerController(camera, canvas);
 const ambience = new BackroomsAmbience();
+const thoughtOverlay = new ThoughtOverlay();
 
 const hazmatReflection = createHazmatReflectionGroup();
 scene.add(hazmatReflection);
@@ -150,6 +160,7 @@ function toggleSettings(): void {
 
 function restartGame(): void {
   footstepCooldown = 0;
+  thoughtOverlay.reset();
   player.controls.unlock();
   camera.position.set(SPAWN_X, SPAWN_Y, SPAWN_Z);
   camera.rotation.set(0, 0, 0);
@@ -218,14 +229,19 @@ window.addEventListener(
   true,
 );
 
-function onResize(): void {
+function applyRendererDrawingBufferSize(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  const bw = Math.max(1, Math.floor(w * INTERNAL_RENDER_SCALE));
+  const bh = Math.max(1, Math.floor(h * INTERNAL_RENDER_SCALE));
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h, false);
+  renderer.setSize(bw, bh, false);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
 }
-window.addEventListener("resize", onResize);
+
+window.addEventListener("resize", applyRendererDrawingBufferSize);
 
 const clock = new THREE.Clock();
 
@@ -240,9 +256,30 @@ function updateSettingsCoordsLine(): void {
 function tick(): void {
   if (settingsOpen) {
     clock.getDelta();
+    world.syncFrameDerivedCaches();
     world.updateCeilingAnimations(performance.now() * 0.001);
+    ambience.updateDeskPhones(
+      world.getDeskPhoneRecords(),
+      camera,
+      performance.now() * 0.001,
+    );
+    ambience.updateCeilingFanProximity(
+      world.getCeilingFanWorldPositions(),
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+    );
     updateHazmatReflection(camera, hazmatReflection);
     updateSettingsCoordsLine();
+    thoughtOverlay.update(
+      0,
+      camera,
+      world.getThoughtProbes(),
+      world.getDeskPhoneRecords(),
+      performance.now() * 0.001,
+      thoughtLineEl,
+      false,
+    );
     renderer.render(scene, camera);
     requestAnimationFrame(tick);
     return;
@@ -250,6 +287,7 @@ function tick(): void {
 
   const dt = Math.min(clock.getDelta(), 0.05);
   world.update(camera.position.x, camera.position.z);
+  world.syncFrameDerivedCaches();
   world.updateCeilingAnimations(performance.now() * 0.001);
   const { moveDist, sprint } = player.update(dt, () =>
     world.getCollisionAABBs(),
@@ -270,7 +308,30 @@ function tick(): void {
 
   updateSettingsCoordsLine();
 
+  ambience.updateDeskPhones(
+    world.getDeskPhoneRecords(),
+    camera,
+    performance.now() * 0.001,
+  );
+  ambience.updateCeilingFanProximity(
+    world.getCeilingFanWorldPositions(),
+    camera.position.x,
+    camera.position.y,
+    camera.position.z,
+  );
+
   updateHazmatReflection(camera, hazmatReflection);
+
+  thoughtOverlay.update(
+    dt,
+    camera,
+    world.getThoughtProbes(),
+    world.getDeskPhoneRecords(),
+    performance.now() * 0.001,
+    thoughtLineEl,
+    player.controls.isLocked,
+  );
+
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
@@ -279,6 +340,7 @@ syncMuteButton();
   refreshHudEscHint();
   refreshSettingsDetailHint();
   world.update(camera.position.x, camera.position.z);
+  applyRendererDrawingBufferSize();
   requestAnimationFrame(tick);
 }
 

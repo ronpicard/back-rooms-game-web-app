@@ -4,6 +4,12 @@
  * a user gesture — start after pointer lock.
  */
 
+import * as THREE from "three";
+import {
+  DeskPhoneRingManager,
+  type DeskPhoneRecord,
+} from "./deskPhoneRing";
+
 function getAudioContextCtor(): typeof AudioContext {
   const w = window as unknown as {
     AudioContext?: typeof AudioContext;
@@ -25,6 +31,20 @@ function createDampedNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffe
   return buf;
 }
 
+/** Harsher, air-moving noise for ceiling-fan whirr (looped). */
+function createFanNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const n = Math.ceil(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let leak = 0;
+  for (let i = 0; i < n; i++) {
+    const w = Math.random() * 2 - 1;
+    leak = leak * 0.88 + w * 0.11;
+    d[i] = Math.max(-1, Math.min(1, leak * 2.85));
+  }
+  return buf;
+}
+
 /** Default slider position (0–1); louder than the previous 0.42 master peak. */
 export const DEFAULT_VOLUME_01 = 0.5;
 
@@ -42,6 +62,11 @@ export class BackroomsAmbience {
   private graphBuilt = false;
   /** Footsteps mix into the same envelope + master gain as ambience (volume / mute). */
   private footstepMaster: GainNode | null = null;
+  private deskPhoneRings: DeskPhoneRingManager | null = null;
+
+  private fanNoiseOut: AudioNode | null = null;
+  private fanPerLocationGains: GainNode[] = [];
+  private fanSum: GainNode | null = null;
 
   private volume01 = DEFAULT_VOLUME_01;
   private muted = false;
@@ -147,12 +172,23 @@ export class BackroomsAmbience {
     src.stop(t0 + dur + 0.018);
   }
 
+  /** Positional desk-phone rings; no-op until `start()` and context running. */
+  updateDeskPhones(
+    phones: readonly DeskPhoneRecord[],
+    camera: THREE.Camera,
+    timeSec: number,
+  ): void {
+    this.deskPhoneRings?.update(phones, camera, timeSec);
+  }
+
   /** Fade out and suspend (optional; pointer unlock no longer calls this by default). */
   stop(): void {
     for (const id of this.intervals) {
       window.clearInterval(id);
     }
     this.intervals.length = 0;
+
+    this.deskPhoneRings?.dispose();
 
     if (!this.ctx || !this.envelopeGain) return;
     const ctx = this.ctx;
@@ -178,6 +214,11 @@ export class BackroomsAmbience {
     footstepMaster.gain.value = 0.36;
     footstepMaster.connect(envelope);
     this.footstepMaster = footstepMaster;
+
+    const phoneMaster = ctx.createGain();
+    phoneMaster.gain.value = 0.052;
+    phoneMaster.connect(envelope);
+    this.deskPhoneRings = new DeskPhoneRingManager(ctx, phoneMaster);
 
     bus.connect(envelope);
     envelope.connect(user);
@@ -244,6 +285,108 @@ export class BackroomsAmbience {
     hissGain.connect(bus);
 
     ns.start();
+
+    const fanBuf = createFanNoiseBuffer(ctx, 3.8);
+    const fanSrc = ctx.createBufferSource();
+    fanSrc.buffer = fanBuf;
+    fanSrc.loop = true;
+
+    const fanBp = ctx.createBiquadFilter();
+    fanBp.type = "bandpass";
+    fanBp.frequency.value = 380;
+    fanBp.Q.value = 0.72;
+
+    const fanLp = ctx.createBiquadFilter();
+    fanLp.type = "lowpass";
+    fanLp.frequency.value = 3200;
+    fanLp.Q.value = 0.62;
+
+    const fanWhine = ctx.createOscillator();
+    fanWhine.type = "sine";
+    fanWhine.frequency.value = 118;
+    const fanWhineGain = ctx.createGain();
+    fanWhineGain.gain.value = 0.018;
+    fanWhine.connect(fanWhineGain);
+    fanWhine.start();
+
+    fanSrc.connect(fanBp);
+    fanBp.connect(fanLp);
+    fanWhineGain.connect(fanLp);
+
+    const fanSum = ctx.createGain();
+    fanSum.gain.value = 1;
+    const fanMaster = ctx.createGain();
+    fanMaster.gain.value = 0.11;
+    fanSum.connect(fanMaster);
+    fanMaster.connect(bus);
+
+    this.fanNoiseOut = fanLp;
+    this.fanSum = fanSum;
+    fanSrc.start();
+  }
+
+  /**
+   * Per-frame proximity mix for ceiling fans. `positions` is flat world-space x,y,z.
+   * Loud near each fan, silent beyond `outerR` meters.
+   */
+  updateCeilingFanProximity(
+    positions: readonly number[],
+    px: number,
+    py: number,
+    pz: number,
+  ): void {
+    if (!this.ctx || !this.fanNoiseOut || !this.fanSum) return;
+    if (this.ctx.state !== "running") return;
+
+    const ctx = this.ctx;
+    const n = Math.floor(positions.length / 3);
+    this.ensureFanGainCount(n, ctx);
+
+    const innerR = 2.1;
+    const outerR = 14.5;
+    const tNow = ctx.currentTime;
+
+    for (let i = 0; i < n; i++) {
+      const fx = positions[i * 3]!;
+      const fy = positions[i * 3 + 1]!;
+      const fz = positions[i * 3 + 2]!;
+      const dx = fx - px;
+      const dy = fy - py;
+      const dz = fz - pz;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      let g = 0;
+      if (dist < outerR) {
+        if (dist <= innerR) {
+          g = 1;
+        } else {
+          const t = (outerR - dist) / (outerR - innerR);
+          const s = t * t * (3 - 2 * t);
+          g = s * s;
+        }
+        const air = 1 / (1 + dist * dist * 0.028);
+        g *= Math.min(1, air * 1.15);
+      }
+      const gn = this.fanPerLocationGains[i]!;
+      gn.gain.cancelScheduledValues(tNow);
+      gn.gain.setValueAtTime(g, tNow);
+    }
+
+    for (let j = n; j < this.fanPerLocationGains.length; j++) {
+      const gn = this.fanPerLocationGains[j]!;
+      gn.gain.cancelScheduledValues(tNow);
+      gn.gain.setValueAtTime(0, tNow);
+    }
+  }
+
+  private ensureFanGainCount(n: number, ctx: AudioContext): void {
+    if (!this.fanNoiseOut || !this.fanSum) return;
+    while (this.fanPerLocationGains.length < n) {
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      this.fanNoiseOut.connect(g);
+      g.connect(this.fanSum);
+      this.fanPerLocationGains.push(g);
+    }
   }
 
   private beginModulation(ctx: AudioContext): void {
