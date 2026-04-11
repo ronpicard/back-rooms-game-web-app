@@ -26,6 +26,17 @@ npm install
 - **W A S D** — Move
 - **Esc** — Settings (volume, sensitivity, restart)
 
+## Deployment (GitHub Pages)
+
+Pushes to **`main`** run [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml): build with `BASE_PATH` set to `/<repository-name>/`, then publish `dist/` to GitHub Pages.
+
+**One-time repo setup**
+
+1. GitHub → **Settings** → **Pages**
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**
+
+After the first successful run, the site URL is **`https://<user>.github.io/<repo>/`** (for this repo, `back-rooms-game-web-app`).
+
 ## License
 
 [MIT](LICENSE)
