@@ -12,6 +12,299 @@ body {
     Helvetica, Arial, sans-serif;
 }
 
+/* Title overlay: above canvas, HUD, and mobile controls; semi-transparent so the game stays visible */
+.title-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(1.25rem, env(safe-area-inset-top, 0px))
+    max(1.25rem, env(safe-area-inset-right, 0px))
+    max(1.25rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
+  background: rgba(10, 9, 7, 0.42);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  cursor: default;
+  touch-action: manipulation;
+  pointer-events: auto;
+  animation: title-screen-bg-drift 14s ease-in-out infinite alternate;
+}
+
+.title-screen.hidden {
+  display: none;
+  pointer-events: none;
+}
+
+.title-screen.title-screen--exiting {
+  pointer-events: none;
+  animation: title-screen-exit 0.55s ease forwards;
+}
+
+@keyframes title-screen-bg-drift {
+  0% {
+    filter: hue-rotate(-3deg) brightness(1);
+  }
+  100% {
+    filter: hue-rotate(5deg) brightness(1.03);
+  }
+}
+
+@keyframes title-screen-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
+.title-screen__vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 75% 60% at 50% 48%,
+    transparent 0%,
+    rgba(0, 0, 0, 0.12) 50%,
+    rgba(0, 0, 0, 0.35) 100%
+  );
+  animation: title-vignette-pulse 5.5s ease-in-out infinite;
+}
+
+@keyframes title-vignette-pulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.title-screen__scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.06;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 0, 0, 0.22) 2px,
+    rgba(0, 0, 0, 0.22) 3px
+  );
+  animation: title-scan-drift 9s linear infinite;
+}
+
+@keyframes title-scan-drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(36px);
+  }
+}
+
+.title-screen__panel {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 26rem);
+  padding: 1.35rem 1.5rem 1.45rem;
+  text-align: center;
+  color: rgba(238, 224, 195, 0.95);
+  border-radius: 14px;
+  background: linear-gradient(165deg, rgba(36, 32, 26, 0.92) 0%, rgba(18, 16, 12, 0.94) 100%);
+  border: 1px solid rgba(200, 180, 140, 0.28);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(0, 0, 0, 0.2) inset;
+}
+
+.title-screen__eyebrow {
+  margin: 0 0 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(185, 168, 130, 0.65);
+  animation: title-fade-rise 0.9s ease 0.05s both;
+}
+
+.title-screen__logo {
+  margin: 0 0 1rem;
+  font-size: clamp(2.35rem, 9vw, 3.35rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow:
+    0 0 40px rgba(0, 0, 0, 0.85),
+    0 0 22px rgba(200, 160, 80, 0.15);
+  animation: title-fade-rise 0.85s ease 0.12s both;
+}
+
+.title-screen__logo-line {
+  display: block;
+}
+
+.title-screen__logo-line--accent {
+  color: rgba(248, 232, 200, 0.98);
+  animation: title-glow-pulse 3.2s ease-in-out infinite;
+}
+
+@keyframes title-glow-pulse {
+  0%,
+  100% {
+    text-shadow:
+      0 0 40px rgba(0, 0, 0, 0.85),
+      0 0 18px rgba(200, 150, 70, 0.2);
+  }
+  50% {
+    text-shadow:
+      0 0 40px rgba(0, 0, 0, 0.85),
+      0 0 28px rgba(220, 180, 100, 0.35);
+  }
+}
+
+@keyframes title-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.title-screen__blurb {
+  margin: 0 0 1rem;
+  font-size: 0.95rem;
+  line-height: 1.55;
+  color: rgba(205, 190, 155, 0.88);
+  animation: title-fade-rise 0.85s ease 0.22s both;
+}
+
+.title-screen__bullets {
+  margin: 0 0 1.35rem;
+  padding: 0 0 0 1.1rem;
+  text-align: left;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: rgba(175, 160, 128, 0.78);
+  animation: title-fade-rise 0.85s ease 0.3s both;
+}
+
+.title-screen__bullets li {
+  margin-bottom: 0.35rem;
+}
+
+.title-screen__bullets li:last-child {
+  margin-bottom: 0;
+}
+
+.title-screen__start {
+  display: inline-block;
+  margin: 0 0 0.75rem;
+  padding: 0.78rem 2.1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(210, 185, 130, 0.45);
+  background: linear-gradient(180deg, rgba(72, 64, 48, 0.95) 0%, rgba(42, 38, 28, 0.98) 100%);
+  color: rgba(252, 240, 215, 0.98);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow:
+    0 4px 24px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(0, 0, 0, 0.2) inset;
+  animation: title-fade-rise 0.85s ease 0.38s both, title-cta-pulse 2.4s ease-in-out 1s infinite;
+}
+
+@keyframes title-cta-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 4px 24px rgba(0, 0, 0, 0.45),
+      0 0 0 1px rgba(0, 0, 0, 0.2) inset;
+    border-color: rgba(210, 185, 130, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 6px 32px rgba(0, 0, 0, 0.5),
+      0 0 22px rgba(200, 160, 90, 0.18),
+      0 0 0 1px rgba(0, 0, 0, 0.2) inset;
+    border-color: rgba(230, 200, 140, 0.55);
+  }
+}
+
+.title-screen__start:hover {
+  border-color: rgba(235, 210, 150, 0.6);
+  background: linear-gradient(180deg, rgba(88, 78, 58, 0.98) 0%, rgba(48, 42, 32, 0.98) 100%);
+}
+
+.title-screen__start:active {
+  transform: scale(0.98);
+}
+
+.title-screen__hint {
+  margin: 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  color: rgba(155, 140, 110, 0.72);
+  animation: title-hint-breathe 2.8s ease-in-out 0.6s infinite both;
+}
+
+@keyframes title-hint-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-screen,
+  .title-screen__vignette,
+  .title-screen__scan,
+  .title-screen__eyebrow,
+  .title-screen__logo,
+  .title-screen__logo-line--accent,
+  .title-screen__blurb,
+  .title-screen__bullets,
+  .title-screen__start,
+  .title-screen__hint {
+    animation: none !important;
+  }
+
+  .title-screen__eyebrow,
+  .title-screen__logo,
+  .title-screen__blurb,
+  .title-screen__bullets,
+  .title-screen__start {
+    opacity: 1;
+    transform: none;
+  }
+
+  .title-screen.title-screen--exiting {
+    animation: title-screen-exit-reduced 0.35s ease forwards;
+  }
+
+  @keyframes title-screen-exit-reduced {
+    to {
+      opacity: 0;
+    }
+  }
+}
+
 /* Fixed stacking + low z-index so WebGL does not paint over win/settings on iOS Safari. */
 #c {
   position: fixed;

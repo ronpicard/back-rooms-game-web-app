@@ -100,6 +100,34 @@
     </div>
     <canvas id="c"></canvas>
     <div
+      id="title-screen"
+      class="title-screen"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="title-screen-heading"
+    >
+      <div class="title-screen__vignette" aria-hidden="true"></div>
+      <div class="title-screen__scan" aria-hidden="true"></div>
+      <div class="title-screen__panel" tabindex="-1">
+        <p class="title-screen__eyebrow">Browser horror · Three.js</p>
+        <h1 id="title-screen-heading" class="title-screen__logo">
+          <span class="title-screen__logo-line">Back</span>
+          <span class="title-screen__logo-line title-screen__logo-line--accent">Rooms</span>
+        </h1>
+        <p class="title-screen__blurb">
+          Wander a liminal office maze. Find the exit, discover it is locked, hunt for the key — then run.
+        </p>
+        <ul class="title-screen__bullets" aria-label="How to play">
+          <li>Desktop: click the view to look · WASD to move · Shift to sprint</li>
+          <li>Mobile: drag to look · on-screen pad to move · Run toggles sprint</li>
+        </ul>
+        <button type="button" id="title-screen-start" class="title-screen__start">
+          Start
+        </button>
+        <p class="title-screen__hint">The level runs behind this panel — press Start to play</p>
+      </div>
+    </div>
+    <div
       id="audio-start-overlay"
       class="audio-start-overlay hidden"
       aria-hidden="true"

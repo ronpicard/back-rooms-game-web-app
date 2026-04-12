@@ -85,6 +85,8 @@ function touchInputForGame(): boolean {
   );
 }
 
+const titleScreenEl = document.querySelector<HTMLDivElement>("#title-screen");
+const titleScreenStartBtn = document.querySelector<HTMLButtonElement>("#title-screen-start");
 const audioStartOverlayEl = document.querySelector<HTMLDivElement>("#audio-start-overlay");
 const audioStartBtnEl = document.querySelector<HTMLButtonElement>("#audio-start-btn");
 const postAudioSoundHintEl = document.querySelector<HTMLDivElement>("#post-audio-sound-hint");
@@ -115,10 +117,53 @@ function triggerPostAudioSoundHintAfterStartDismiss(): void {
 let blockGlobalAudioUnlock = touchInputForGame();
 let audioStartOverlayDismissed = false;
 
-if (touchInputForGame()) {
-  audioStartOverlayEl?.classList.remove("hidden");
-  audioStartOverlayEl?.setAttribute("aria-hidden", "false");
+/** Title overlay: game renders behind it; Start unlocks touch audio / navigation (see bootstrap). */
+let titleScreenDismissed = false;
+
+/** Set in `bootstrap` to run touch audio unlock in the same gesture as Start. */
+let titleScreenEngageCallback: (() => void) | null = null;
+
+titleScreenEl?.setAttribute("aria-hidden", "false");
+
+function dismissTitleScreen(): void {
+  if (titleScreenDismissed || !titleScreenEl) return;
+  titleScreenDismissed = true;
+  titleScreenEngageCallback?.();
+  titleScreenEl.classList.add("title-screen--exiting");
+  window.setTimeout(() => {
+    titleScreenEl.classList.add("hidden");
+    titleScreenEl.classList.remove("title-screen--exiting");
+    titleScreenEl.setAttribute("aria-hidden", "true");
+  }, 520);
 }
+
+titleScreenStartBtn?.addEventListener(
+  "pointerdown",
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dismissTitleScreen();
+  },
+  { passive: false },
+);
+titleScreenStartBtn?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  dismissTitleScreen();
+});
+
+window.addEventListener(
+  "keydown",
+  (e: KeyboardEvent) => {
+    if (e.code !== "Escape" || e.repeat) return;
+    if (!titleScreenEl || titleScreenEl.classList.contains("hidden")) return;
+    if (titleScreenDismissed) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    dismissTitleScreen();
+  },
+  true,
+);
 
 function audioStartOverlayVisible(): boolean {
   return Boolean(audioStartOverlayEl && !audioStartOverlayEl.classList.contains("hidden"));
@@ -633,6 +678,16 @@ async function bootstrap(): Promise<void> {
       refreshSettingsDetailHint();
     }
     triggerPostAudioSoundHintAfterStartDismiss();
+  }
+
+  titleScreenEngageCallback = () => {
+    if (touchInputForGame()) dismissAudioStartOverlay();
+  };
+  if (titleScreenDismissed && touchInputForGame()) {
+    dismissAudioStartOverlay();
+  }
+  if (!touchInputForGame()) {
+    onEngageGameAudio({ bypassAudioOverlay: true });
   }
 
   audioUnlockFromUi = () => onEngageGameAudio();
