@@ -708,7 +708,11 @@ async function bootstrap(): Promise<void> {
     player.setTouchNavigationActive(false);
     player.setTouchSprintToggle(false);
     syncMobileSprintButton();
-    player.controls.unlock();
+    try {
+      player.controls.unlock();
+    } catch {
+      /* WebKit can throw if pointer lock was never acquired. */
+    }
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
     player.forcedYaw = null;
@@ -723,7 +727,11 @@ async function bootstrap(): Promise<void> {
     player.setTouchNavigationActive(false);
     player.setTouchSprintToggle(false);
     syncMobileSprintButton();
-    player.controls.unlock();
+    try {
+      player.controls.unlock();
+    } catch {
+      /* WebKit can throw if pointer lock was never acquired. */
+    }
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
     player.forcedYaw = null;
