@@ -10,7 +10,10 @@ import {
   restoreCeilingMonsterStrobeTargetsToRest,
   updateCeilingLightAnimations,
   CHUNK_SIZE,
+  DOOR_WIDTH,
+  TRIM_H,
   WALL_HEIGHT,
+  WALL_T,
   type CorridorWallMask,
 } from "./chunkBuilder";
 import { updateCeilingFanAnimations } from "./ceilingFans";
@@ -81,11 +84,15 @@ export function deriveLevel1Params(layoutSeed: number): Level1Derived {
   const pad = 1.85;
   const exitCenterX = LEVEL_EXIT_CX * CHUNK_SIZE + CHUNK_SIZE * 0.5;
   const southEdgeZ = (LEVEL_EXIT_CZ + 1) * CHUNK_SIZE;
-  const exitMin = new THREE.Vector3(exitCenterX - pad, 0, southEdgeZ + 0.08);
+  /**
+   * Win volume: include a slice just *inside* the south doorway so stepping through the
+   * unlocked exit (especially on touch / diagonal moves) still registers before the next frame.
+   */
+  const exitMin = new THREE.Vector3(exitCenterX - pad, 0, southEdgeZ - 0.55);
   const exitMax = new THREE.Vector3(
     exitCenterX + pad,
     WALL_HEIGHT,
-    southEdgeZ + CHUNK_SIZE * 0.48,
+    southEdgeZ + CHUNK_SIZE * 0.52,
   );
   return { keyCx, keyCz, keyWorld, exitMin, exitMax };
 }
@@ -103,6 +110,84 @@ export function level1GridWallMask(cx: number, cz: number): CorridorWallMask {
     openWest: cx > 0,
     openEast: cx < last,
   };
+}
+
+/**
+ * Wallpaper infill beside / above the narrow exit door (inside the wide corridor cutout).
+ * Chunk collision only has jambs at the outer edges of `DOOR_WIDTH`, so these panels need
+ * explicit solids or the player walks through visible wall.
+ */
+export function level1ExitSouthInfillCollisionAABBs(): number[] {
+  const S = CHUNK_SIZE;
+  const D = DOOR_WIDTH;
+  const T = WALL_T;
+  const mid = S * 0.5;
+  const halfDoor = D * 0.5;
+  const wallH = WALL_HEIGHT - TRIM_H;
+  const northLenA = Math.max(0.05, mid - halfDoor - T);
+  const northLenB = Math.max(0.05, mid - halfDoor - T);
+
+  const dw = LEVEL_EXIT_DOOR_WIDTH;
+  const dh = LEVEL_EXIT_DOOR_HEIGHT;
+  const gapLeft = northLenA;
+  const gapRight = S - northLenB;
+  const doorLeft = mid - dw * 0.5;
+  const doorRight = mid + dw * 0.5;
+
+  const zCenter = S - T - 0.022;
+  const slabD = 0.04;
+  const halfSlabZ = slabD * 0.5;
+
+  const ox = LEVEL_EXIT_CX * S;
+  const oz = LEVEL_EXIT_CZ * S;
+
+  const minYWall = TRIM_H;
+  const maxYWall = TRIM_H + wallH;
+
+  const out: number[] = [];
+
+  const wLeft = doorLeft - gapLeft;
+  if (wLeft > 0.04) {
+    const cx = gapLeft + wLeft * 0.5;
+    const hx = wLeft * 0.5;
+    out.push(
+      ox + cx - hx,
+      minYWall,
+      oz + zCenter - halfSlabZ,
+      ox + cx + hx,
+      maxYWall,
+      oz + zCenter + halfSlabZ,
+    );
+  }
+
+  const wRight = gapRight - doorRight;
+  if (wRight > 0.04) {
+    const cx = doorRight + wRight * 0.5;
+    const hx = wRight * 0.5;
+    out.push(
+      ox + cx - hx,
+      minYWall,
+      oz + zCenter - halfSlabZ,
+      ox + cx + hx,
+      maxYWall,
+      oz + zCenter + halfSlabZ,
+    );
+  }
+
+  const topH = WALL_HEIGHT - dh;
+  if (topH > 0.04) {
+    const gapW = gapRight - gapLeft;
+    out.push(
+      ox + mid - gapW * 0.5,
+      dh,
+      oz + zCenter - halfSlabZ,
+      ox + mid + gapW * 0.5,
+      WALL_HEIGHT,
+      oz + zCenter + halfSlabZ,
+    );
+  }
+
+  return out;
 }
 
 /** Flat AABB (minX,minY,minZ,maxX,maxY,maxZ) blocking the exit doorway until the key is used. */

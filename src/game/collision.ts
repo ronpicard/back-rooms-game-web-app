@@ -40,13 +40,47 @@ export function resolveHorizontalMoveWithRadius(
   flatAABBs: readonly number[],
   halfXZ: number,
 ): { x: number; z: number } {
-  let x = posX;
-  let z = posZ;
-  const tryX = posX + deltaX;
-  if (!circleIntersectsSolids(tryX, z, halfXZ, flatAABBs)) x = tryX;
-  const tryZ = z + deltaZ;
-  if (!circleIntersectsSolids(x, tryZ, halfXZ, flatAABBs)) z = tryZ;
-  return { x, z };
+  const destX = posX + deltaX;
+  const destZ = posZ + deltaZ;
+  if (!circleIntersectsSolids(destX, destZ, halfXZ, flatAABBs)) {
+    return { x: destX, z: destZ };
+  }
+
+  const tryOrder = (xFirst: boolean): { x: number; z: number } => {
+    let x = posX;
+    let z = posZ;
+    if (xFirst) {
+      if (!circleIntersectsSolids(posX + deltaX, z, halfXZ, flatAABBs)) {
+        x = posX + deltaX;
+      }
+      if (!circleIntersectsSolids(x, posZ + deltaZ, halfXZ, flatAABBs)) {
+        z = posZ + deltaZ;
+      }
+    } else {
+      if (!circleIntersectsSolids(x, posZ + deltaZ, halfXZ, flatAABBs)) {
+        z = posZ + deltaZ;
+      }
+      if (!circleIntersectsSolids(posX + deltaX, z, halfXZ, flatAABBs)) {
+        x = posX + deltaX;
+      }
+    }
+    return { x, z };
+  };
+
+  const a = tryOrder(true);
+  const b = tryOrder(false);
+  const badA = circleIntersectsSolids(a.x, a.z, halfXZ, flatAABBs);
+  const badB = circleIntersectsSolids(b.x, b.z, halfXZ, flatAABBs);
+  if (!badA && !badB) {
+    const errA =
+      Math.abs(a.x - destX) + Math.abs(a.z - destZ);
+    const errB =
+      Math.abs(b.x - destX) + Math.abs(b.z - destZ);
+    return errA <= errB ? a : b;
+  }
+  if (!badA) return a;
+  if (!badB) return b;
+  return { x: posX, z: posZ };
 }
 
 /** Horizontal disc vs AABBs, with an explicit vertical span (e.g. creature vs player torso). */

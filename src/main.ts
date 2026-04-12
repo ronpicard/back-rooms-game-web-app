@@ -22,6 +22,7 @@ import {
   LEVEL_LAYOUT_SEED,
   deriveLevel1Params,
   level1ExitDoorCollisionAABBs,
+  level1ExitSouthInfillCollisionAABBs,
   level1ExitDoorPivotPosition,
 } from "./game/Level1World";
 import { Level1HorrorAudio } from "./game/level1Audio";
@@ -208,6 +209,11 @@ function primeHtml5AudioFromGesture(): HTMLAudioElement | null {
     el.loop = true;
     el.volume = 0.0001;
     el.src = getOrCreateSilentWavUrl();
+    el.setAttribute("aria-hidden", "true");
+    /* Detached <audio> often fails to unlock on iOS; keep it in the document. */
+    el.style.cssText =
+      "position:fixed;width:1px;height:1px;left:-9999px;top:0;opacity:0;pointer-events:none";
+    document.body?.appendChild(el);
     html5UnlockEl = el;
     void el.play().catch(() => {});
     return el;
@@ -607,6 +613,19 @@ async function bootstrap(): Promise<void> {
   audioUnlockFromUi = () => onEngageGameAudio();
 
   if (touchInputForGame()) {
+    const dismissOverlayFromGesture = (e: Event): void => {
+      if (audioStartOverlayDismissed) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      dismissAudioStartOverlay();
+    };
+    /* iOS WebKit: resume/start must run during touchstart when possible; touchend alone is flaky. */
+    audioStartOverlayEl?.addEventListener("touchstart", dismissOverlayFromGesture, {
+      passive: false,
+    });
+    audioStartOverlayEl?.addEventListener("pointerdown", dismissOverlayFromGesture, {
+      passive: false,
+    });
     const onOverlayPointerUp = (e: Event): void => {
       if (audioStartOverlayDismissed) return;
       e.preventDefault();
@@ -619,6 +638,15 @@ async function bootstrap(): Promise<void> {
     audioStartOverlayEl?.addEventListener("pointerup", onOverlayPointerUp);
     audioStartBtnEl?.addEventListener("click", onOverlayPointerUp);
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      ambience.ensureContextRunning();
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    ambience.ensureContextRunning();
+  });
 
   const thoughtOverlay = new ThoughtOverlay();
 
@@ -1145,9 +1173,9 @@ async function bootstrap(): Promise<void> {
     );
 
     const chunkSolids = world.getCollisionAABBs();
+    const exitInfill = level1ExitSouthInfillCollisionAABBs();
     const exitDoorExtra = hasKey ? [] : level1ExitDoorCollisionAABBs();
-    const solids =
-      exitDoorExtra.length === 0 ? chunkSolids : [...chunkSolids, ...exitDoorExtra];
+    const solids = [...chunkSolids, ...exitInfill, ...exitDoorExtra];
 
     if (gameEnded === "none") {
       if (isMobileTouchUi()) {
@@ -1227,10 +1255,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const monsterDoorExtra = hasKey ? [] : level1ExitDoorCollisionAABBs();
-      const monsterSolids =
-        monsterDoorExtra.length === 0
-          ? chunkSolids
-          : [...chunkSolids, ...monsterDoorExtra];
+      const monsterSolids = [...chunkSolids, ...exitInfill, ...monsterDoorExtra];
 
       let mOut: { dist: number; moveDist: number; playerCaught: boolean } | null =
         null;
