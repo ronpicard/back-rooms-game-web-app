@@ -294,15 +294,15 @@ body {
   }
 }
 
-/* Only the four direction buttons — no bezel, pivot, or plate */
+/* Standard + D-pad: equal arms, center cell empty; only buttons, no plate */
 .mobile-dpad {
   position: absolute;
   left: max(0.5rem, env(safe-area-inset-left, 0px));
   bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
   display: grid;
-  grid-template-columns: 38px 38px 38px;
-  grid-template-rows: 34px 38px 10px 36px;
-  gap: 4px;
+  grid-template-columns: 50px 50px 50px;
+  grid-template-rows: 50px 50px 50px;
+  gap: 5px;
   padding: 0;
   margin: 0;
   pointer-events: auto;
@@ -322,19 +322,22 @@ body {
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
-  border-radius: 9px;
-  border: 1px solid rgba(200, 180, 140, 0.28);
-  background: rgba(14, 12, 10, 0.48);
-  color: rgba(230, 210, 175, 0.88);
-  font-size: 0.82rem;
+  border-radius: 11px;
+  border: 1px solid rgba(220, 200, 160, 0.5);
+  background: rgba(12, 10, 8, 0.72);
+  color: rgba(252, 240, 210, 0.95);
+  font-size: 1.05rem;
   line-height: 1;
   cursor: pointer;
   touch-action: none;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 2px 12px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .mobile-dpad__btn:active {
-  background: rgba(28, 24, 20, 0.62);
+  background: rgba(32, 28, 22, 0.82);
   transform: scale(0.96);
 }
 
@@ -350,7 +353,7 @@ body {
 
 .mobile-dpad__btn--down {
   grid-column: 2;
-  grid-row: 4;
+  grid-row: 3;
 }
 
 .mobile-dpad__btn--right {
