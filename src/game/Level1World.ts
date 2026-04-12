@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { BackroomsMaterials } from "./materials";
 import {
+  applyCeilingGlobalBlackout,
   applyMonsterRoomCeilingStrobe,
   applyRoarIntroLightChaos,
   buildChunkGroup,
@@ -14,6 +15,7 @@ import {
 } from "./chunkBuilder";
 import { updateCeilingFanAnimations } from "./ceilingFans";
 import type { DeskPhoneRecord } from "./deskPhoneRing";
+import type { DeskStaticMonitorRecord } from "./deskMonitorStatic";
 import type { ThoughtProbe } from "./thoughtOverlay";
 
 function chunkKey(cx: number, cz: number): string {
@@ -140,6 +142,7 @@ export class Level1World {
   private readonly ceilingFanPosScratch: number[] = [];
   private readonly thoughtProbeScratch: ThoughtProbe[] = [];
   private readonly deskPhoneScratch: DeskPhoneRecord[] = [];
+  private readonly deskStaticMonitorScratch: DeskStaticMonitorRecord[] = [];
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -227,12 +230,14 @@ export class Level1World {
 
   /**
    * @param monsterWorldX / monsterWorldZ — when set, that room’s ceiling panels strobe; others use normal horror / roar flicker.
+   * @param globalLightsBlackout — after the key event, all sectors go dark except the monster’s room (still strobes).
    */
   updateCeilingAnimations(
     timeSec: number,
     roarFlickerAllChunks = false,
     monsterWorldX: number | null = null,
     monsterWorldZ: number | null = null,
+    globalLightsBlackout = false,
   ): void {
     let mcx = -999;
     let mcz = -999;
@@ -257,6 +262,21 @@ export class Level1World {
       return;
     }
 
+    if (globalLightsBlackout) {
+      for (const g of this.active.values()) {
+        const ch = g.userData.chunk as { cx: number; cz: number };
+        const monsterHere = mcx >= 0 && ch.cx === mcx && ch.cz === mcz;
+        if (monsterHere) {
+          const seed = chunkRngSeed(ch.cx, ch.cz, this.layoutSeed);
+          applyMonsterRoomCeilingStrobe(g, timeSec, seed);
+        } else {
+          applyCeilingGlobalBlackout(g);
+        }
+        updateCeilingFanAnimations(g, timeSec);
+      }
+      return;
+    }
+
     for (const g of this.active.values()) {
       const ch = g.userData.chunk as { cx: number; cz: number };
       if (mcx >= 0 && ch.cx === mcx && ch.cz === mcz) {
@@ -273,6 +293,7 @@ export class Level1World {
     this.ceilingFanPosScratch.length = 0;
     this.thoughtProbeScratch.length = 0;
     this.deskPhoneScratch.length = 0;
+    this.deskStaticMonitorScratch.length = 0;
     for (const g of this.active.values()) {
       const fan = g.userData.ceilingFanWorldPositions as number[] | undefined;
       if (fan?.length) this.ceilingFanPosScratch.push(...fan);
@@ -280,6 +301,8 @@ export class Level1World {
       if (tp?.length) this.thoughtProbeScratch.push(...tp);
       const dp = g.userData.deskPhones as DeskPhoneRecord[] | undefined;
       if (dp?.length) this.deskPhoneScratch.push(...dp);
+      const dm = g.userData.deskStaticMonitors as DeskStaticMonitorRecord[] | undefined;
+      if (dm?.length) this.deskStaticMonitorScratch.push(...dm);
     }
   }
 
@@ -298,6 +321,10 @@ export class Level1World {
 
   getDeskPhoneRecords(): readonly DeskPhoneRecord[] {
     return this.deskPhoneScratch;
+  }
+
+  getDeskStaticMonitorRecords(): readonly DeskStaticMonitorRecord[] {
+    return this.deskStaticMonitorScratch;
   }
 
   getThoughtProbes(): readonly ThoughtProbe[] {

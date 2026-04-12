@@ -1,8 +1,17 @@
 import * as THREE from "three";
-import { resolveHorizontalMoveWithRadius } from "./collision";
+import {
+  bodiesLineOfSightClearXZ,
+  PLAYER_HALF_XZ,
+  resolveHorizontalMoveWithRadius,
+} from "./collision";
 import { CHUNK_SIZE } from "./chunkBuilder";
 import { planRRTStarPath, type Rect2, type Vec2 } from "./rrtStar";
-import { Level1World, LEVEL_GRID_SIZE } from "./Level1World";
+import {
+  Level1World,
+  LEVEL_EXIT_CX,
+  LEVEL_EXIT_CZ,
+  LEVEL_GRID_SIZE,
+} from "./Level1World";
 
 export const MONSTER_HALF_XZ = 0.34;
 const WANDER_SPEED = 2.48;
@@ -12,18 +21,12 @@ const TURN_RATE_CHASE = 5.85;
 const TURN_RATE_WANDER = 5.05;
 
 /**
- * Hunt / pathfinding: creature moves toward you anywhere on the floor (needs full diagonal
- * on the 5×5 grid so it leaves the far corner). This is separate from encounter audio.
+ * Hunt / pathfinding: after it spots you it chases across the whole level until escape or catch.
+ * Idle wander stays in the exit sector and its door-connected neighbors.
  */
-/**
- * First time you enter this radius, the creature picks you up (roughly two rooms — not map-wide,
- * so it can wander until you get uncomfortably close).
- */
-const TRACK_ACQUIRE_INITIAL = CHUNK_SIZE * 1.65;
-/** After it has lost you once, you must get back within about one room to be noticed again. */
-const TRACK_ACQUIRE_AFTER_LOSS = CHUNK_SIZE * 0.96;
-/** About one room away — it stops chasing and wanders until you enter the re-acquire radius. */
-const TRACK_LOSE_DISTANCE = CHUNK_SIZE * 1.08;
+/** Torso band for horizontal LOS through doorways (not through full ceiling). */
+const LOS_BODY_Y_MIN = 0.52;
+const LOS_BODY_Y_MAX = 1.86;
 const CATCH_START_DIST = 1.05;
 const HIT_DIST = 0.42;
 const RRT_REPLAN = 0.38;
@@ -324,12 +327,10 @@ export function createMonsterMesh(): THREE.Group {
 }
 
 /**
- * TEMPORARY — set to `false` (or remove `applyDebugMonsterXRay` calls) before shipping.
- * Draws the creature without depth testing so it stays visible through walls while tuning AI / level flow.
- *
- * URL override: `?xray=1` / `?xray=0` (or `true` / `false`) toggles without editing code.
+ * When true, creature ignores depth (visible through walls). Off for normal play.
+ * URL override: `?xray=1` / `?xray=0` (or `true` / `false`).
  */
-export const DEBUG_MONSTER_XRAY_THROUGH_WALLS = true;
+export const DEBUG_MONSTER_XRAY_THROUGH_WALLS = false;
 
 export function debugMonsterXRayQueryOverride(): boolean | null {
   if (typeof window === "undefined") return null;
@@ -374,12 +375,10 @@ export function applyDebugMonsterXRay(mesh: THREE.Object3D, enabled: boolean): v
 }
 
 /**
- * TEMPORARY — set to `false` before shipping.
- * Key pickup mesh + exit door panel visible through walls for layout tuning.
- *
+ * When true, key / exit door / infill render through walls for layout tuning. Off for normal play.
  * URL override: `?keydoorxray=1` / `?keydoorxray=0` (or `true` / `false`).
  */
-export const DEBUG_KEY_DOOR_XRAY_THROUGH_WALLS = true;
+export const DEBUG_KEY_DOOR_XRAY_THROUGH_WALLS = false;
 
 export function debugKeyDoorXRayQueryOverride(): boolean | null {
   if (typeof window === "undefined") return null;
@@ -407,10 +406,8 @@ export class Level1Monster {
   private aggroEnterEvent = false;
   /** True while the creature is actively hunting (movement + encounter audio). */
   private hasTrack = false;
-  /** After the first sighting, re-acquire uses the tighter radius (hysteresis vs. lose distance). */
-  private hadTrackBefore = false;
   private wanderTimer = 0;
-  /** Wander goal anywhere on the level grid; path uses door waypoints between rooms. */
+  /** Wander goal limited to exit room + orthogonally adjacent sectors. */
   private wanderGoalCx = 0;
   private wanderGoalCz = 0;
   private wanderGoalX = 0;
@@ -437,11 +434,28 @@ export class Level1Monster {
     }
   }
 
-  /** Random point in a random room on the level. */
-  private refreshWanderGoalAny(): void {
+  private exitVicinityCells(): { cx: number; cz: number }[] {
     const G = LEVEL_GRID_SIZE;
-    this.wanderGoalCx = Math.min(G - 1, Math.floor(this.rnd() * G));
-    this.wanderGoalCz = Math.min(G - 1, Math.floor(this.rnd() * G));
+    const ec = LEVEL_EXIT_CX;
+    const ez = LEVEL_EXIT_CZ;
+    const out: { cx: number; cz: number }[] = [];
+    const add = (cx: number, cz: number) => {
+      if (cx >= 0 && cx < G && cz >= 0 && cz < G) out.push({ cx, cz });
+    };
+    add(ec, ez);
+    add(ec - 1, ez);
+    add(ec + 1, ez);
+    add(ec, ez - 1);
+    add(ec, ez + 1);
+    return out;
+  }
+
+  /** Random point in the exit room or a room that shares a door with it. */
+  private refreshWanderGoalAny(): void {
+    const cells = this.exitVicinityCells();
+    const pick = cells[Math.floor(this.rnd() * cells.length)]!;
+    this.wanderGoalCx = pick.cx;
+    this.wanderGoalCz = pick.cz;
     const b = roomBoundsCell(this.wanderGoalCx, this.wanderGoalCz);
     this.wanderGoalX = b.minX + this.rnd() * (b.maxX - b.minX);
     this.wanderGoalZ = b.minZ + this.rnd() * (b.maxZ - b.minZ);
@@ -593,18 +607,21 @@ export class Level1Monster {
     const pCell = Level1World.cellFromWorld(playerX, playerZ);
 
     if (!this.hasTrack) {
-      const acquire = this.hadTrackBefore ? TRACK_ACQUIRE_AFTER_LOSS : TRACK_ACQUIRE_INITIAL;
-      if (dist < acquire) {
+      const canSee = bodiesLineOfSightClearXZ(
+        this.x,
+        this.z,
+        playerX,
+        playerZ,
+        aabbs,
+        LOS_BODY_Y_MIN,
+        LOS_BODY_Y_MAX,
+        MONSTER_HALF_XZ,
+        PLAYER_HALF_XZ,
+      );
+      if (canSee) {
         this.hasTrack = true;
         this.aggroEnterEvent = true;
-        this.hadTrackBefore = true;
       }
-    } else if (dist >= TRACK_LOSE_DISTANCE) {
-      this.hasTrack = false;
-      this.aggro = false;
-      this.path = [];
-      this.onDeaggro?.();
-      this.refreshWanderGoalAny();
     }
     this.aggro = this.hasTrack;
 

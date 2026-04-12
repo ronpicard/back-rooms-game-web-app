@@ -8,7 +8,8 @@ import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 
 export const CHUNK_SIZE = 18;
 export const WALL_HEIGHT = 3.35;
-const WALL_T = 0.14;
+/** Perimeter wall slab thickness (m); must match exit infill in main. */
+export const WALL_T = 0.14;
 /** Center doorway width on perimeter walls (matches wall gap geometry). */
 export const DOOR_WIDTH = 4.2;
 
@@ -18,7 +19,7 @@ const CEILING_TILES = 12;
 const LIGHT_CELL_INDICES = [2, 5, 8];
 
 /** Baseboard height; perimeter walls start above this so trim does not z-fight with wallpaper. */
-const TRIM_H = 0.14;
+export const TRIM_H = 0.14;
 
 type Box = { sx: number; sy: number; sz: number; px: number; py: number; pz: number };
 
@@ -217,17 +218,136 @@ function perimeterWallsWithMask(m: CorridorWallMask): Box[] {
   return boxes;
 }
 
-/** Baseboard on outer walls only; same XZ layout as perimeter walls for this mask. */
+/**
+ * Baseboards along perimeter walls. Unlike wall slabs (which stop one `WALL_T` short of the
+ * doorway to leave jamb depth), trim runs flush to the door opening so there is no floor
+ * gap or light leak beside the frame.
+ */
 function perimeterTrimBoxesForMask(m: CorridorWallMask): Box[] {
+  const S = CHUNK_SIZE;
+  const T = WALL_T;
+  const D = DOOR_WIDTH;
+  const mid = S / 2;
+  const halfDoor = D / 2;
   const trimY = TRIM_H / 2;
-  return perimeterWallsWithMask(m).map((w) => ({
-    sx: w.sx,
-    sy: TRIM_H,
-    sz: w.sz,
-    px: w.px,
-    py: trimY,
-    pz: w.pz,
-  }));
+  const toOpening = mid - halfDoor;
+
+  const boxes: Box[] = [];
+
+  if (m.openWest) {
+    boxes.push(
+      { sx: T, sy: TRIM_H, sz: toOpening, px: T / 2, py: trimY, pz: toOpening / 2 },
+      {
+        sx: T,
+        sy: TRIM_H,
+        sz: toOpening,
+        px: T / 2,
+        py: trimY,
+        pz: S - toOpening / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: T,
+      sy: TRIM_H,
+      sz: S,
+      px: T / 2,
+      py: trimY,
+      pz: S / 2,
+    });
+  }
+
+  if (m.openEast) {
+    boxes.push(
+      {
+        sx: T,
+        sy: TRIM_H,
+        sz: toOpening,
+        px: S - T / 2,
+        py: trimY,
+        pz: toOpening / 2,
+      },
+      {
+        sx: T,
+        sy: TRIM_H,
+        sz: toOpening,
+        px: S - T / 2,
+        py: trimY,
+        pz: S - toOpening / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: T,
+      sy: TRIM_H,
+      sz: S,
+      px: S - T / 2,
+      py: trimY,
+      pz: S / 2,
+    });
+  }
+
+  if (m.openNorth) {
+    boxes.push(
+      {
+        sx: toOpening,
+        sy: TRIM_H,
+        sz: T,
+        px: toOpening / 2,
+        py: trimY,
+        pz: T / 2,
+      },
+      {
+        sx: toOpening,
+        sy: TRIM_H,
+        sz: T,
+        px: S - toOpening / 2,
+        py: trimY,
+        pz: T / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: S,
+      sy: TRIM_H,
+      sz: T,
+      px: S / 2,
+      py: trimY,
+      pz: T / 2,
+    });
+  }
+
+  if (m.openSouth) {
+    boxes.push(
+      {
+        sx: toOpening,
+        sy: TRIM_H,
+        sz: T,
+        px: toOpening / 2,
+        py: trimY,
+        pz: S - T / 2,
+      },
+      {
+        sx: toOpening,
+        sy: TRIM_H,
+        sz: T,
+        px: S - toOpening / 2,
+        py: trimY,
+        pz: S - T / 2,
+      },
+    );
+  } else {
+    boxes.push({
+      sx: S,
+      sy: TRIM_H,
+      sz: T,
+      px: S / 2,
+      py: trimY,
+      pz: S - T / 2,
+    });
+  }
+
+  return boxes;
 }
 
 export function hash2(cx: number, cz: number): number {
@@ -326,6 +446,40 @@ function u32hash(x: number): number {
   h = Math.imul(h ^ (h >>> 16), 2246822519);
   h = Math.imul(h ^ (h >>> 13), 3266489917);
   return (h ^ (h >>> 16)) >>> 0;
+}
+
+/**
+ * Irregular on/off (not a steady square wave): XOR of two incommensurate “tubes” plus
+ * frequent random slices so blink timing feels chaotic / failing-ballast.
+ */
+function irregularFluorescentBlink(
+  timeSec: number,
+  phaseSeed: number,
+  targetIndex: number,
+  mode: "monster" | "roar",
+): boolean {
+  const h = u32hash(
+    phaseSeed ^
+      targetIndex * 0x9e3779b1 ^
+      targetIndex * 0x85ebca6b ^
+      (mode === "roar" ? 0x51e0b3f1 : 0x2f4a7c13),
+  );
+  const scale = mode === "roar" ? 0.68 : 1;
+  const p1 = scale * (0.044 + (h & 63) * 0.0029);
+  const p2 = scale * (0.076 + ((h >>> 8) & 63) * 0.0037);
+  const t1 = ((h >>> 16) & 255) * (mode === "roar" ? 0.014 : 0.019);
+  const t2 = ((h >>> 24) & 255) * (mode === "roar" ? 0.012 : 0.017);
+  const sq1 = (Math.floor((timeSec + t1) / p1) & 1) === 0;
+  const sq2 = (Math.floor((timeSec + t2) / p2) & 1) === 0;
+  let on = sq1 !== sq2;
+  const sliceHz = mode === "roar" ? 12 + (h & 21) : 7 + (h & 13);
+  const slice = Math.floor(timeSec * sliceHz + t1 * 0.35);
+  const rnd = u32hash(h ^ slice * 0xb5297a4d);
+  /* Often override with pseudo-random state so duty cycle is not 50/50 / uniform. */
+  if ((rnd & 255) < 108) {
+    on = ((rnd >>> 9) & 1) === 0;
+  }
+  return on;
 }
 
 /**
@@ -458,10 +612,7 @@ export function applyMonsterRoomCeilingStrobe(
   if (!targets?.length) return;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!;
-    const h = u32hash(phaseSeed ^ i * 0x9e3779b1 ^ i * 0x85ebca6b);
-    const period = 0.052 + (h & 63) * 0.0034;
-    const tOff = ((h >>> 10) & 255) * 0.013;
-    const on = (Math.floor((timeSec + tOff) / period) & 1) === 0;
+    const on = irregularFluorescentBlink(timeSec, phaseSeed, i, "monster");
     applyCeilingStrobeTargetState(t, on);
   }
 }
@@ -478,10 +629,7 @@ export function applyRoarIntroLightChaos(
   if (!targets?.length) return;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!;
-    const h = u32hash(phaseSeed ^ i * 0x811c9dc5 ^ (i + 1) * 0xc2b2ae35);
-    const period = 0.038 + (h & 47) * 0.004;
-    const tOff = ((h >>> 8) & 191) * 0.021;
-    const on = (Math.floor((timeSec + tOff) / period) & 1) === 0;
+    const on = irregularFluorescentBlink(timeSec, phaseSeed, i, "roar");
     applyCeilingStrobeTargetState(t, on);
   }
 }
@@ -495,14 +643,6 @@ function pushCeilingLitPanel(
   const list = (group.userData.ceilingLitPanels ?? []) as CeilingLitPanelRec[];
   list.push({ mat, baseline, seed: seed ^ (list.length * 0x9e3779b1) });
   group.userData.ceilingLitPanels = list;
-}
-
-function makeDeadPanelMaterial(mats: BackroomsMaterials): THREE.MeshStandardMaterial {
-  const m = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
-  m.color = new THREE.Color("#454038");
-  m.emissive = new THREE.Color("#2a261c");
-  m.emissiveIntensity = 0.035;
-  return m;
 }
 
 function ceilingCellSize(): number {
@@ -519,39 +659,6 @@ function ceilingLightSquareCenters(): { px: number; pz: number }[] {
     }
   }
   return out;
-}
-
-/** Middle fixture in the 3×3 grid (grid line 5 × 5) — matches chunk center on XZ. */
-const PRIMARY_CEILING_LIGHT_INDEX = 4;
-
-function addEightDeadOneLitPanel(
-  group: THREE.Group,
-  centers: { px: number; pz: number }[],
-  litIdx: number,
-  sq: number,
-  yLight: number,
-  lightH: number,
-  dead: THREE.MeshStandardMaterial,
-  litMat: THREE.MeshStandardMaterial,
-  disposeLit: boolean,
-): void {
-  const geomsDead: THREE.BufferGeometry[] = [];
-  for (let k = 0; k < centers.length; k++) {
-    if (k === litIdx) continue;
-    const c = centers[k]!;
-    const g = new THREE.BoxGeometry(sq, lightH, sq);
-    g.translate(c.px, yLight, c.pz);
-    geomsDead.push(g);
-  }
-  const mergedDead = mergeGeometries(geomsDead, false);
-  for (const g of geomsDead) g.dispose();
-  group.add(new THREE.Mesh(mergedDead ?? new THREE.BufferGeometry(), dead));
-
-  const lit = centers[litIdx]!;
-  const gOne = new THREE.BoxGeometry(sq, lightH, sq);
-  gOne.translate(lit.px, yLight, lit.pz);
-  if (disposeLit) pushDisposeMaterial(group, litMat);
-  group.add(new THREE.Mesh(gOne, litMat));
 }
 
 /** Square recessed panel edge length (XZ), one “fixture tile”. */
@@ -591,19 +698,15 @@ function addTiledCeiling(
   group.add(new THREE.Mesh(merged ?? new THREE.BufferGeometry(), tileMat));
 }
 
-/** `dark` = dead fixtures. Lit kinds use emissive ceiling panels only (no PointLights). */
-export type CeilingLightKind = "dark" | "steady" | "single_dim" | "horror";
+/** Every sector uses the same full-grid fluorescent layout (all panels on by default). */
+export type CeilingLightKind = "all_lit";
 
 export function getCeilingLightKind(
-  cx: number,
-  cz: number,
-  chunkSeed: number = hash2(cx, cz),
+  _cx: number,
+  _cz: number,
+  _chunkSeed: number = 0,
 ): CeilingLightKind {
-  const h = Math.abs(chunkSeed) % 10;
-  if (h < 3) return "dark";
-  if (h < 7) return "steady";
-  if (h < 9) return "single_dim";
-  return "horror";
+  return "all_lit";
 }
 
 function pushDisposeMaterial(group: THREE.Group, mat: THREE.Material): void {
@@ -612,17 +715,41 @@ function pushDisposeMaterial(group: THREE.Group, mat: THREE.Material): void {
   group.userData.disposeMaterials = list;
 }
 
+const BLACKOUT_EMISSIVE = new THREE.Color("#0a0908");
+const BLACKOUT_COLOR = new THREE.Color("#1a1814");
+
+function registerCeilingBlackoutMaterials(
+  group: THREE.Group,
+  materials: THREE.MeshStandardMaterial[],
+): void {
+  const list = (group.userData.ceilingBlackoutMats ?? []) as THREE.MeshStandardMaterial[];
+  for (const m of materials) {
+    if (!list.includes(m)) list.push(m);
+  }
+  group.userData.ceilingBlackoutMats = list;
+}
+
+/** Force every registered ceiling fixture in this chunk dark (post–key-event blackout). */
+export function applyCeilingGlobalBlackout(group: THREE.Group): void {
+  const mats = group.userData.ceilingBlackoutMats as THREE.MeshStandardMaterial[] | undefined;
+  if (!mats?.length) return;
+  for (const m of mats) {
+    m.emissiveIntensity = 0.006;
+    m.emissive.copy(BLACKOUT_EMISSIVE);
+    m.color.copy(BLACKOUT_COLOR);
+  }
+}
+
 function addCeilingLighting(
   group: THREE.Group,
-  cx: number,
-  cz: number,
+  _cx: number,
+  _cz: number,
   mats: BackroomsMaterials,
   chunkSeed: number,
 ): void {
   const sq = squareLightPanelSize();
   const yLight = WALL_HEIGHT - 0.026;
   const lightH = 0.028;
-  const kind = getCeilingLightKind(cx, cz, chunkSeed);
   const centers = ceilingLightSquareCenters();
   const seed = chunkSeed;
 
@@ -639,158 +766,24 @@ function addCeilingLighting(
     group.add(new THREE.Mesh(merged ?? new THREE.BufferGeometry(), panelMat));
   };
 
-  if (kind === "dark") {
-    const dead = makeDeadPanelMaterial(mats);
-    pushDisposeMaterial(group, dead);
-    mergedPanels(dead, false);
-    pushMonsterStrobeTarget(
-      group,
-      dead,
-      1.95,
-      0.035,
-      "#fff4e6",
-      "#2a261c",
-      "#fffef8",
-      "#454038",
-    );
-    return;
-  }
-
-  if (kind === "steady") {
-    const litIdx = PRIMARY_CEILING_LIGHT_INDEX;
-    const dead = makeDeadPanelMaterial(mats);
-    pushDisposeMaterial(group, dead);
-    const litMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
-    litMat.emissive = new THREE.Color("#fff6dc");
-    litMat.color = new THREE.Color("#fffef4");
-    litMat.emissiveIntensity = 1.75;
-    pushDisposeMaterial(group, litMat);
-    pushCeilingLitPanel(group, litMat, 1.75, seed);
-    addEightDeadOneLitPanel(
-      group,
-      centers,
-      litIdx,
-      sq,
-      yLight,
-      lightH,
-      dead,
-      litMat,
-      false,
-    );
-    pushMonsterStrobeTarget(
-      group,
-      dead,
-      1.65,
-      0.012,
-      "#f6edd8",
-      "#1a1814",
-      "#fffef6",
-      "#454038",
-    );
-    pushMonsterStrobeTarget(
-      group,
-      litMat,
-      2.15,
-      0.018,
-      "#fffef4",
-      "#120c08",
-      "#fffff8",
-      "#fffef4",
-    );
-    return;
-  }
-
-  if (kind === "single_dim") {
-    const idx = Math.abs(seed ^ (cx * 31 + cz * 17)) % centers.length;
-    const dead = makeDeadPanelMaterial(mats);
-    pushDisposeMaterial(group, dead);
-    const oneMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
-    oneMat.emissiveIntensity = 0.78;
-    oneMat.emissive = new THREE.Color("#f2e2c0");
-    oneMat.color = new THREE.Color("#d2c4a8");
-    pushDisposeMaterial(group, oneMat);
-    pushCeilingLitPanel(group, oneMat, 0.78, seed);
-    addEightDeadOneLitPanel(
-      group,
-      centers,
-      idx,
-      sq,
-      yLight,
-      lightH,
-      dead,
-      oneMat,
-      false,
-    );
-    pushMonsterStrobeTarget(
-      group,
-      dead,
-      1.55,
-      0.012,
-      "#efe4d0",
-      "#1a1814",
-      "#fffaf0",
-      "#454038",
-    );
-    pushMonsterStrobeTarget(
-      group,
-      oneMat,
-      1.25,
-      0.018,
-      "#fff6e0",
-      "#100808",
-      "#fffef4",
-      "#d2c4a8",
-    );
-    return;
-  }
-
-  const litIdx = PRIMARY_CEILING_LIGHT_INDEX;
-  const dead = makeDeadPanelMaterial(mats);
-  pushDisposeMaterial(group, dead);
-  const panelMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
-  pushDisposeMaterial(group, panelMat);
-  panelMat.emissiveIntensity = 0.04;
-  const horrorEmitHi = 1.35;
-  pushCeilingLitPanel(group, panelMat, horrorEmitHi, seed);
-  addEightDeadOneLitPanel(
-    group,
-    centers,
-    litIdx,
-    sq,
-    yLight,
-    lightH,
-    dead,
-    panelMat,
-    false,
-  );
-
-  group.userData.ceilingHorrorFlicker = {
-    panelMat,
-    emitLo: 0.03,
-    emitHi: horrorEmitHi,
-    seed,
-  } satisfies CeilingHorrorFlicker;
+  const litMat = mats.lightPanel.clone() as THREE.MeshStandardMaterial;
+  litMat.emissive = new THREE.Color("#fff6dc");
+  litMat.color = new THREE.Color("#fffef4");
+  litMat.emissiveIntensity = 1.75;
+  pushDisposeMaterial(group, litMat);
+  mergedPanels(litMat, false);
+  pushCeilingLitPanel(group, litMat, 1.75, seed);
+  registerCeilingBlackoutMaterials(group, [litMat]);
   pushMonsterStrobeTarget(
     group,
-    dead,
-    1.72,
-    0.012,
-    "#f2e8d8",
-    "#0c0a08",
-    "#fffef6",
-    "#454038",
-  );
-  pushMonsterStrobeTarget(
-    group,
-    panelMat,
-    1.52,
-    0.018,
-    "#fff8ec",
+    litMat,
+    2.05,
+    0.014,
+    "#fffef4",
     "#100808",
-    "#fffff6",
-    "#f0e8d8",
+    "#fffff8",
+    "#fffef4",
   );
-  updateCeilingLightAnimations(group, 0);
 }
 
 export function updateCeilingLightAnimations(
@@ -846,23 +839,11 @@ export function buildChunkGroup(
   floor.position.set(S / 2, 0.001, S / 2);
   group.add(floor);
 
-  const lightKind = getCeilingLightKind(cx, cz, cSeed);
-  const dimCeiling = lightKind === "single_dim" || lightKind === "dark";
-  const tileMat = dimCeiling
-    ? (() => {
-        const cm = mats.ceiling.clone();
-        cm.color.multiplyScalar(lightKind === "dark" ? 0.68 : 0.72);
-        pushDisposeMaterial(group, cm);
-        return cm;
-      })()
-    : mats.ceiling;
+  const tileMat = mats.ceiling;
   const groutMat = (() => {
     const g = mats.ceiling.clone();
     g.color = new THREE.Color("#b8ae9a");
     g.roughness = 0.94;
-    if (dimCeiling) {
-      g.color.multiplyScalar(lightKind === "dark" ? 0.68 : 0.72);
-    }
     pushDisposeMaterial(group, g);
     return g;
   })();
@@ -917,4 +898,5 @@ export function disposeChunkGroup(group: THREE.Group): void {
   group.userData.ceilingFanSpinners = undefined;
   group.userData.thoughtProbes = undefined;
   group.userData.ceilingMonsterStrobeTargets = undefined;
+  group.userData.ceilingBlackoutMats = undefined;
 }

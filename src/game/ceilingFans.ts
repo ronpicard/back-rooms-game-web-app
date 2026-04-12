@@ -28,9 +28,9 @@ export function appendCeilingFans(
   const rnd = mulberry32(hash2(cx, cz) ^ 0xceded);
   const roll = rnd();
   let count = 0;
-  if (roll < 0.4) count = 1;
-  else if (roll < 0.56) count = 2;
-  else count = 0;
+  if (roll < 0.14) count = 0;
+  else if (roll < 0.62) count = 1;
+  else count = 2;
 
   if (count === 0) return;
 

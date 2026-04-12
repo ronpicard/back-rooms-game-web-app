@@ -60,6 +60,19 @@ export class PlayerController {
       (DEFAULT_MOUSE_SENSITIVITY * this.sensitivityPct) / 100;
   }
 
+  /**
+   * Slerp camera yaw toward `forcedYaw`. Call after `forcedYaw` is set each frame
+   * (e.g. monster catch); must not run at the start of `update()` before main sets it.
+   */
+  applyForcedYawLerp(delta: number): void {
+    if (!this.controls.isLocked || this.forcedYaw === null) return;
+    const cam = this.controls.object;
+    let dy = this.forcedYaw - cam.rotation.y;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    cam.rotation.y += dy * Math.min(1, delta * 5.2);
+  }
+
   update(
     delta: number,
     getSolidAABBs: () => readonly number[],
@@ -69,12 +82,6 @@ export class PlayerController {
     }
 
     const cam = this.controls.object;
-    if (this.forcedYaw !== null) {
-      let dy = this.forcedYaw - cam.rotation.y;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      cam.rotation.y += dy * Math.min(1, delta * 5.2);
-    }
 
     if (this.movementFrozen) {
       return { moveDist: 0, sprint: false };

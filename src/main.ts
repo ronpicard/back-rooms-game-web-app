@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createBackroomsMaterials } from "./game/materials";
-import { CHUNK_SIZE, WALL_HEIGHT } from "./game/chunkBuilder";
+import { loadBundledMonitorStaticTexture } from "./game/monitorStaticTexture";
+import { CHUNK_SIZE, DOOR_WIDTH, TRIM_H, WALL_HEIGHT, WALL_T } from "./game/chunkBuilder";
 import { circleIntersectsSolidsYRange } from "./game/collision";
 import { ChunkWorld } from "./game/ChunkWorld";
 import { PlayerController } from "./game/PlayerController";
@@ -99,55 +100,24 @@ scene.add(new THREE.AmbientLight(0xfff0dc, 0.38));
 
 function makeKeyMesh(): THREE.Object3D {
   const g = new THREE.Group();
-  const brass = new THREE.MeshStandardMaterial({
-    color: 0xd4af37,
-    metalness: 0.88,
-    roughness: 0.22,
-    emissive: 0x2a1a06,
-    emissiveIntensity: 0.28,
-  });
-  const brassDark = new THREE.MeshStandardMaterial({
-    color: 0x9a8028,
-    metalness: 0.82,
-    roughness: 0.32,
-    emissive: 0x1a1204,
-    emissiveIntensity: 0.12,
-  });
-
-  const bowR = 0.2;
-  const bowTube = 0.052;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(bowR, bowTube, 14, 36), brass);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.14, 0.038, 12, 28),
+    new THREE.MeshStandardMaterial({
+      color: 0xc9a227,
+      metalness: 0.85,
+      roughness: 0.28,
+      emissive: 0x3a2808,
+      emissiveIntensity: 0.35,
+    }),
+  );
   ring.rotation.x = Math.PI / 2;
   g.add(ring);
-
-  const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.075, 0.065, 0.08, 12),
-    brass,
+  const shaft = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.22, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x8a7a48, metalness: 0.4, roughness: 0.5 }),
   );
-  collar.position.y = -bowR - 0.02;
-  g.add(collar);
-
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.055), brassDark);
-  shaft.position.y = -bowR - 0.22;
+  shaft.position.y = -0.16;
   g.add(shaft);
-
-  const bitShank = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.05), brassDark);
-  bitShank.position.y = -bowR - 0.42;
-  g.add(bitShank);
-
-  const bitPlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.048), brassDark);
-  bitPlate.position.y = -bowR - 0.56;
-  g.add(bitPlate);
-
-  const toothGeo = new THREE.BoxGeometry(0.048, 0.095, 0.055);
-  const toothL = new THREE.Mesh(toothGeo, brassDark);
-  toothL.position.set(-0.042, -bowR - 0.62, 0.025);
-  g.add(toothL);
-  const toothR = new THREE.Mesh(toothGeo, brassDark);
-  toothR.position.set(0.042, -bowR - 0.62, 0.025);
-  g.add(toothR);
-
-  g.scale.setScalar(1.42);
   return g;
 }
 
@@ -214,11 +184,114 @@ function refineMonsterSpawnIfOverlapping(
   return { x, z };
 }
 
-/** Hinged leaf + trim; pivot group rotates open — jamb stays fixed to the wall. */
-function buildExitDoorVisuals(): {
-  pivot: THREE.Group;
-  jamb: THREE.Group;
-} {
+/**
+ * Fills the wide south-wall doorway with the same wallpaper as the room, leaving only the
+ * narrow exit door opening — avoids a blank “panel” where chunk geometry has a gap.
+ */
+function buildExitSouthOpeningInfill(
+  wallMat: THREE.MeshStandardMaterial,
+  trimMat: THREE.MeshStandardMaterial,
+): THREE.Group {
+  const S = CHUNK_SIZE;
+  const D = DOOR_WIDTH;
+  const T = WALL_T;
+  const mid = S * 0.5;
+  const halfDoor = D * 0.5;
+  const wallH = WALL_HEIGHT - TRIM_H;
+  const wallPy = TRIM_H + wallH * 0.5;
+  const northLenA = Math.max(0.05, mid - halfDoor - T);
+  const northLenB = Math.max(0.05, mid - halfDoor - T);
+
+  const dw = LEVEL_EXIT_DOOR_WIDTH;
+  const dh = LEVEL_EXIT_DOOR_HEIGHT;
+
+  const gapLeft = northLenA;
+  const gapRight = S - northLenB;
+  const doorLeft = mid - dw * 0.5;
+  const doorRight = mid + dw * 0.5;
+
+  const zCenter = S - T - 0.022;
+  const slabD = 0.04;
+  /** Matches chunk baseboard depth on north/south walls. */
+  const trimZ = S - T * 0.5;
+
+  const g = new THREE.Group();
+  const mat = wallMat.clone();
+
+  const wLeft = doorLeft - gapLeft;
+  if (wLeft > 0.04) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(wLeft, wallH, slabD), mat);
+    m.position.set(gapLeft + wLeft * 0.5, wallPy, zCenter);
+    g.add(m);
+  }
+
+  const wRight = gapRight - doorRight;
+  if (wRight > 0.04) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(wRight, wallH, slabD), mat.clone());
+    m.position.set(doorRight + wRight * 0.5, wallPy, zCenter);
+    g.add(m);
+  }
+
+  const topH = WALL_HEIGHT - dh;
+  if (topH > 0.04) {
+    const gapW = gapRight - gapLeft;
+    const topY = dh + topH * 0.5;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(gapW, topH, slabD), mat.clone());
+    m.position.set(mid, topY, zCenter);
+    g.add(m);
+  }
+
+  /* Corridor opening is `D` wide; exit door is `dw`. Fill jamb floor strips so baseboard meets the door. */
+  const jambAlongX = (D - dw) * 0.5;
+  if (jambAlongX > 0.02) {
+    /* Clone trim: exit infill gets `applyDebugKeyDoorXRay`, which toggles depthTest on materials.
+     * Using the shared `mats.trim` would disable depth test for every chunk’s baseboards. */
+    const trimOnly = trimMat.clone();
+    const trimY = TRIM_H * 0.5;
+    const jGeo = new THREE.BoxGeometry(jambAlongX, TRIM_H, T);
+    const leftCx = mid - (D + dw) * 0.25;
+    const rightCx = mid + (D + dw) * 0.25;
+    const tL = new THREE.Mesh(jGeo, trimOnly);
+    tL.position.set(leftCx, trimY, trimZ);
+    g.add(tL);
+    const tR = new THREE.Mesh(jGeo, trimOnly);
+    tR.position.set(rightCx, trimY, trimZ);
+    g.add(tR);
+  }
+
+  const signCanvas = document.createElement("canvas");
+  signCanvas.width = 512;
+  signCanvas.height = 128;
+  const sctx = signCanvas.getContext("2d")!;
+  sctx.fillStyle = "#0f2a0f";
+  sctx.fillRect(0, 0, 512, 128);
+  sctx.strokeStyle = "#d8d8d8";
+  sctx.lineWidth = 10;
+  sctx.strokeRect(14, 14, 484, 100);
+  sctx.fillStyle = "#e41a1a";
+  sctx.font = "bold 78px system-ui, sans-serif";
+  sctx.textAlign = "center";
+  sctx.textBaseline = "middle";
+  sctx.fillText("EXIT", 256, 64);
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  signTex.needsUpdate = true;
+  const signW = 0.55;
+  const signH = 0.12;
+  const exitSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(signW, signH),
+    new THREE.MeshBasicMaterial({ map: signTex }),
+  );
+  exitSign.position.set(mid, dh + 0.22, zCenter - 0.03);
+  exitSign.rotation.y = Math.PI;
+  g.add(exitSign);
+
+  g.position.set(LEVEL_EXIT_CX * S, 0, LEVEL_EXIT_CZ * S);
+  return g;
+}
+
+/** Hinged door leaf only (wallpaper infill handles the surround). */
+function buildExitDoorVisuals(): THREE.Group {
   const pivot = new THREE.Group();
 
   const wood = new THREE.MeshStandardMaterial({
@@ -236,48 +309,12 @@ function buildExitDoorVisuals(): {
     metalness: 0.75,
     roughness: 0.35,
   });
-  const jambMat = new THREE.MeshStandardMaterial({
-    color: 0xc4b89a,
-    metalness: 0.04,
-    roughness: 0.91,
-  });
 
   const doorW = LEVEL_EXIT_DOOR_WIDTH;
   const doorH = LEVEL_EXIT_DOOR_HEIGHT;
-  const doorCx = doorW * 0.5 - 0.02;
+  /** Hinge at pivot; leaf center offset so the east edge meets the jamb (no light gap). */
+  const doorCx = doorW * 0.5;
   const doorCy = doorH * 0.5;
-  const leftX = 0;
-  const rightX = doorW;
-
-  const jamb = new THREE.Group();
-  const jambT = 0.09;
-  const jambDepth = 0.09;
-  const jambZ = -0.03;
-
-  const jLeft = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, doorH + 0.1, jambDepth),
-    jambMat,
-  );
-  jLeft.position.set(leftX - 0.07, doorCy, jambZ);
-  jamb.add(jLeft);
-
-  const jRight = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, doorH + 0.1, jambDepth),
-    jambMat,
-  );
-  jRight.position.set(rightX + 0.07, doorCy, jambZ);
-  jamb.add(jRight);
-
-  const jHead = new THREE.Mesh(
-    new THREE.BoxGeometry(rightX - leftX + 0.22, jambT, jambDepth),
-    jambMat,
-  );
-  jHead.position.set(
-    (leftX + rightX) * 0.5,
-    doorCy + doorH * 0.5 + jambT * 0.5 + 0.01,
-    jambZ,
-  );
-  jamb.add(jHead);
 
   const doorLeaf = new THREE.Group();
   doorLeaf.position.set(doorCx, doorCy, 0);
@@ -314,17 +351,17 @@ function buildExitDoorVisuals(): {
     doorLeaf.add(h);
   }
 
-  const knobX = doorW * 0.28;
+  const knobX = doorW * 0.36;
   const knobStem = new THREE.Mesh(
     new THREE.CylinderGeometry(0.028, 0.034, 0.065, 10),
     metal,
   );
   knobStem.rotation.x = Math.PI / 2;
-  knobStem.position.set(knobX, 0, 0.06);
+  knobStem.position.set(knobX, 0, -0.06);
   doorLeaf.add(knobStem);
 
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.078, 14, 12), metal);
-  knob.position.set(knobX, 0, 0.098);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.092, 14, 12), metal);
+  knob.position.set(knobX, 0, -0.102);
   doorLeaf.add(knob);
 
   const esc = new THREE.Mesh(
@@ -332,11 +369,11 @@ function buildExitDoorVisuals(): {
     metal,
   );
   esc.rotation.x = Math.PI / 2;
-  esc.position.set(knobX, 0, 0.048);
+  esc.position.set(knobX, 0, -0.048);
   doorLeaf.add(esc);
 
   pivot.add(doorLeaf);
-  return { pivot, jamb };
+  return pivot;
 }
 
 async function bootstrap(): Promise<void> {
@@ -348,6 +385,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const mats = createBackroomsMaterials(wallArtTextures);
+  loadBundledMonitorStaticTexture(mats.deskMonitorStaticScreen);
   const layoutSeed = layoutSeedFromUrl();
   const derived = deriveLevel1Params(layoutSeed);
 
@@ -363,12 +401,13 @@ async function bootstrap(): Promise<void> {
 
   const pivotPos = new THREE.Vector3();
   level1ExitDoorPivotPosition(pivotPos);
-  const { pivot: exitDoorPivot, jamb: exitDoorJamb } = buildExitDoorVisuals();
-  exitDoorJamb.position.copy(pivotPos);
+  const exitSouthInfill = buildExitSouthOpeningInfill(mats.wall, mats.trim);
+  scene.add(exitSouthInfill);
+  applyDebugKeyDoorXRay(exitSouthInfill, resolveDebugKeyDoorXRayEnabled());
+
+  const exitDoorPivot = buildExitDoorVisuals();
   exitDoorPivot.position.copy(pivotPos);
-  scene.add(exitDoorJamb);
   scene.add(exitDoorPivot);
-  applyDebugKeyDoorXRay(exitDoorJamb, resolveDebugKeyDoorXRayEnabled());
   applyDebugKeyDoorXRay(exitDoorPivot, resolveDebugKeyDoorXRayEnabled());
   const EXIT_DOOR_OPEN_YAW = Math.PI * 0.52;
   let exitDoorOpen01 = 0;
@@ -388,10 +427,13 @@ async function bootstrap(): Promise<void> {
   let hasKey = false;
   let keyVisible = false;
   let exitDoorLockedDiscovered = false;
+  let wasAtLockedExitDoor = false;
   let firstRoomRoarFlickerEndTime = 0;
   let prevRoarCeilingFlicker = false;
+  let postKeyGlobalBlackout = false;
   let gameEnded: "none" | "win" | "lose" = "none";
   let catchTurnTimer = 0;
+  let monsterDistantCueAcc = 0;
 
   const defaultVolPct = Math.round(DEFAULT_VOLUME_01 * 100);
   volSlider.value = String(defaultVolPct);
@@ -524,10 +566,13 @@ async function bootstrap(): Promise<void> {
     hasKey = false;
     keyVisible = false;
     exitDoorLockedDiscovered = false;
+    wasAtLockedExitDoor = false;
     keyMesh.visible = false;
     firstRoomRoarFlickerEndTime = 0;
     prevRoarCeilingFlicker = false;
+    postKeyGlobalBlackout = false;
     catchTurnTimer = 0;
+    monsterDistantCueAcc = 0;
     horrorAudio.setChaseMusic(false);
     refreshObjectivesOverlay();
 
@@ -542,7 +587,7 @@ async function bootstrap(): Promise<void> {
       monster = null;
     }
     applyDebugKeyDoorXRay(keyMesh, resolveDebugKeyDoorXRayEnabled());
-    applyDebugKeyDoorXRay(exitDoorJamb, resolveDebugKeyDoorXRayEnabled());
+    applyDebugKeyDoorXRay(exitSouthInfill, resolveDebugKeyDoorXRayEnabled());
     applyDebugKeyDoorXRay(exitDoorPivot, resolveDebugKeyDoorXRayEnabled());
 
     keyMesh.position.copy(derived.keyWorld);
@@ -676,8 +721,12 @@ async function bootstrap(): Promise<void> {
     if (settingsOpen) {
       clock.getDelta();
       world.syncFrameDerivedCaches();
-      world.updateCeilingAnimations(timeSec, false, null, null);
+      world.updateCeilingAnimations(timeSec, false, null, null, postKeyGlobalBlackout);
       ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
+      ambience.updateDeskStaticMonitors(
+        world.getDeskStaticMonitorRecords(),
+        camera,
+      );
       ambience.updateCeilingFanProximity(
         world.getCeilingFanWorldPositions(),
         camera.position.x,
@@ -708,6 +757,10 @@ async function bootstrap(): Promise<void> {
       firstRoomRoarFlickerEndTime > 0 && timeSec < firstRoomRoarFlickerEndTime;
     if (prevRoarCeilingFlicker && !roarCeilingFlicker) {
       world.restoreCeilingAfterIntroRoarFlicker();
+      if (hasKey) {
+        ambience.playLightBulbExplosion();
+        postKeyGlobalBlackout = true;
+      }
     }
     prevRoarCeilingFlicker = roarCeilingFlicker;
     world.updateCeilingAnimations(
@@ -715,6 +768,7 @@ async function bootstrap(): Promise<void> {
       roarCeilingFlicker,
       gameEnded === "none" && monster ? monster.x : null,
       gameEnded === "none" && monster ? monster.z : null,
+      postKeyGlobalBlackout,
     );
 
     const chunkSolids = world.getCollisionAABBs();
@@ -725,15 +779,26 @@ async function bootstrap(): Promise<void> {
     if (gameEnded === "none") {
       const { moveDist, sprint } = player.update(dt, () => solids);
 
+      const atLockedExitDoor = isPlayerAtLockedExitDoor(
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+      );
+      if (
+        player.controls.isLocked &&
+        !hasKey &&
+        atLockedExitDoor &&
+        !wasAtLockedExitDoor
+      ) {
+        ambience.playDoorHandleLocked();
+      }
+      wasAtLockedExitDoor = atLockedExitDoor;
+
       if (
         player.controls.isLocked &&
         !exitDoorLockedDiscovered &&
         !hasKey &&
-        isPlayerAtLockedExitDoor(
-          camera.position.x,
-          camera.position.y,
-          camera.position.z,
-        )
+        atLockedExitDoor
       ) {
         exitDoorLockedDiscovered = true;
         keyVisible = true;
@@ -747,7 +812,7 @@ async function bootstrap(): Promise<void> {
         keyMesh.rotation.y = timeSec * 0.9;
         const kdx = keyMesh.position.x - camera.position.x;
         const kdz = keyMesh.position.z - camera.position.z;
-        if (Math.hypot(kdx, kdz) < 1.58) {
+        if (Math.hypot(kdx, kdz) < 1.35) {
           hasKey = true;
           keyVisible = false;
           keyMesh.visible = false;
@@ -769,6 +834,7 @@ async function bootstrap(): Promise<void> {
           monster = new Level1Monster(layoutSeed, spawn.x, spawn.z);
           monster.mesh.position.set(monster.x, 0, monster.z);
           monster.onDeaggro = () => horrorAudio.setChaseMusic(false);
+          monsterDistantCueAcc = 0;
           scene.add(monster.mesh);
           applyDebugMonsterXRay(monster.mesh, resolveDebugMonsterXRayEnabled());
           refreshObjectivesOverlay();
@@ -797,9 +863,9 @@ async function bootstrap(): Promise<void> {
         }
 
         horrorAudio.tickMonsterEncounterMix(mOut.dist, monster.aggro);
-        horrorAudio.updateGrunts(dt, mOut.dist, monster.aggro);
+        horrorAudio.updateGrunts(dt, mOut.dist);
 
-        if (mOut.dist < CHUNK_SIZE * 1.02 && mOut.moveDist > 0.003) {
+        if (mOut.dist < CHUNK_SIZE * 2.08 && mOut.moveDist > 0.003) {
           monsterStepAcc += mOut.moveDist;
           const stepNeed = monster.aggro ? 0.31 : 0.46;
           if (monsterStepAcc >= stepNeed) {
@@ -817,7 +883,12 @@ async function bootstrap(): Promise<void> {
           player.setCutsceneLookFrozen(true);
           const dx = monster.x - camera.position.x;
           const dz = monster.z - camera.position.z;
-          player.forcedYaw = Math.atan2(dx, dz);
+          /* Match `Level1World.applySpawnCameraRotation`: camera forward uses atan2(dx,dz)+π. */
+          let yaw = Math.atan2(dx, dz) + Math.PI;
+          while (yaw > Math.PI) yaw -= Math.PI * 2;
+          while (yaw < -Math.PI) yaw += Math.PI * 2;
+          player.forcedYaw = yaw;
+          player.applyForcedYawLerp(dt);
           catchTurnTimer += dt;
           let dy = player.forcedYaw - camera.rotation.y;
           while (dy > Math.PI) dy -= Math.PI * 2;
@@ -832,9 +903,15 @@ async function bootstrap(): Promise<void> {
         if (monster.catchPhase === "lunge") {
           player.setCutsceneLookFrozen(true);
         }
+
+        monsterDistantCueAcc += dt;
+        if (monsterDistantCueAcc >= 30) {
+          monsterDistantCueAcc = 0;
+          horrorAudio.playDistantMonsterRumble();
+        }
       } else {
         monsterStepAcc = 0;
-        horrorAudio.updateGrunts(dt, 999, false);
+        horrorAudio.updateGrunts(dt, 999);
       }
 
       if (
@@ -874,6 +951,10 @@ async function bootstrap(): Promise<void> {
     updateSettingsCoordsLine();
 
     ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
+    ambience.updateDeskStaticMonitors(
+      world.getDeskStaticMonitorRecords(),
+      camera,
+    );
     ambience.updateCeilingFanProximity(
       world.getCeilingFanWorldPositions(),
       camera.position.x,

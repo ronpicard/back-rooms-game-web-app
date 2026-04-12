@@ -28,7 +28,7 @@ function createOfficeRingBuffer(ctx: AudioContext): AudioBuffer {
     const wobble = 0.42 + 0.58 * Math.abs(Math.sin(2 * Math.PI * 5.2 * t));
     const tone =
       Math.sin(w1 * i) * 0.52 + Math.sin(w2 * i) * 0.48 + Math.sin(w1 * 2 * i) * 0.08;
-    d[i] = Math.max(-1, Math.min(1, tone * burst * wobble * 0.38));
+    d[i] = Math.max(-1, Math.min(1, tone * burst * wobble * 0.52));
   }
   return buf;
 }
@@ -96,9 +96,9 @@ export class DeskPhoneRingManager {
     const panner = ctx.createPanner();
     panner.panningModel = "HRTF";
     panner.distanceModel = "inverse";
-    panner.refDistance = 0.55;
-    panner.maxDistance = 22;
-    panner.rolloffFactor = 1.35;
+    panner.refDistance = 0.38;
+    panner.maxDistance = 28;
+    panner.rolloffFactor = 1.05;
     panner.coneInnerAngle = 360;
 
     if (panner.positionX) {
@@ -113,7 +113,7 @@ export class DeskPhoneRingManager {
     gain.gain.value = 0.0001;
     const t0 = ctx.currentTime;
     gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.linearRampToValueAtTime(0.92, t0 + 0.06);
+    gain.gain.linearRampToValueAtTime(1, t0 + 0.06);
 
     const src = ctx.createBufferSource();
     src.buffer = buf;

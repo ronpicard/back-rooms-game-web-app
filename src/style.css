@@ -41,7 +41,7 @@ body {
 
 .objectives-overlay__label {
   margin: 0 0 0.2rem;
-  font-size: 0.68rem;
+  font-size: 0.76rem;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -50,7 +50,7 @@ body {
 
 .objectives-overlay__text {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.12rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   line-height: 1.25;
@@ -66,7 +66,7 @@ body {
   margin: 0;
   max-width: min(36rem, 92vw);
   text-align: center;
-  font-size: 0.95rem;
+  font-size: 1.12rem;
   line-height: 1.45;
   font-style: italic;
   color: rgba(228, 210, 175, 0.92);

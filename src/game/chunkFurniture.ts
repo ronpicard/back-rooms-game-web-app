@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { BackroomsMaterials } from "./materials";
 import type { DeskPhoneRecord } from "./deskPhoneRing";
+import type { DeskStaticMonitorRecord } from "./deskMonitorStatic";
 import type { ThoughtProbe } from "./thoughtOverlay";
 import {
   sampleAlongWallHang,
@@ -278,6 +279,8 @@ export function appendChunkFurniture(
   const coll: number[] = [];
   const deskPhones = (group.userData.deskPhones ??= []) as DeskPhoneRecord[];
   deskPhones.length = 0;
+  const deskStaticMonitors = (group.userData.deskStaticMonitors ??= []) as DeskStaticMonitorRecord[];
+  deskStaticMonitors.length = 0;
   const thoughtProbes = (group.userData.thoughtProbes ??= []) as ThoughtProbe[];
   thoughtProbes.length = 0;
 
@@ -344,6 +347,9 @@ export function appendChunkFurniture(
   const fabricGeoms: THREE.BufferGeometry[] = [];
   const plasticGeoms: THREE.BufferGeometry[] = [];
   const miscGeoms: THREE.BufferGeometry[] = [];
+  const deskPaperGeoms: THREE.BufferGeometry[] = [];
+  const deskPencilGeoms: THREE.BufferGeometry[] = [];
+  const staticMonitorMeshes: THREE.Mesh[] = [];
   const ringingPhoneMeshes: THREE.Object3D[] = [];
 
   const woodMat = mats.furnitureWood;
@@ -396,7 +402,7 @@ export function appendChunkFurniture(
 
   // --- Desks with props ---
   const deskScale = 1.38;
-  const numDesks = rnd() < 0.12 ? 0 : rnd() < 0.55 ? 1 : rnd() < 0.72 ? 2 : 1;
+  const numDesks = rnd() < 0.08 ? 0 : rnd() < 0.42 ? 1 : rnd() < 0.82 ? 2 : 1;
   for (let d = 0; d < numDesks; d++) {
     const deskW = (1.25 + rnd() * 0.35) * deskScale;
     const deskD = (0.62 + rnd() * 0.12) * deskScale;
@@ -572,8 +578,8 @@ export function appendChunkFurniture(
         plasticGeoms.push(tg);
       }
 
-      const hasComputer = rnd() < 0.58;
-      const hasPhone = rnd() < 0.48;
+      const hasComputer = rnd() < 0.62;
+      const hasPhone = rnd() < 0.55;
       const hasPaper = rnd() < 0.62;
       const hasPen = hasPaper && rnd() < 0.75;
 
@@ -581,36 +587,94 @@ export function appendChunkFurniture(
       const deskSurfaceY = deskH;
 
       if (hasComputer) {
-        const monCx = px - dHalfX * 0.35;
-        const monCz = pz - dHalfZ * 0.35;
         const monH = 0.34 * deskScale;
-        const mon = new THREE.BoxGeometry(
-          0.52 * deskScale,
-          monH,
-          0.04 * deskScale,
-        );
-        mon.translate(monCx, deskSurfaceY + monH * 0.5, monCz);
-        miscGeoms.push(mon);
+        const monW = 0.52 * deskScale;
+        const monDepth = 0.04 * deskScale;
+        const monRotY =
+          rot === 0 ? 0 : rot === 1 ? Math.PI / 2 : rot === 2 ? Math.PI : -Math.PI / 2;
+
+        let monCx: number;
+        let monCz: number;
+        if (rot === 0) {
+          monCx = px + (rnd() - 0.5) * dHalfX * 0.28;
+          monCz = pz - dHalfZ * 0.64;
+        } else if (rot === 2) {
+          monCx = px + (rnd() - 0.5) * dHalfX * 0.28;
+          monCz = pz + dHalfZ * 0.64;
+        } else if (rot === 1) {
+          monCx = px - dHalfX * 0.64;
+          monCz = pz + (rnd() - 0.5) * dHalfZ * 0.28;
+        } else {
+          monCx = px + dHalfX * 0.64;
+          monCz = pz + (rnd() - 0.5) * dHalfZ * 0.28;
+        }
+
+        const monitorStatic = rnd() < 0.36;
+        if (monitorStatic) {
+          /* +Z face = screen toward chair (see desk rot / keyboard offset). */
+          const bezel = mats.deskMonitorBezel;
+          const screen = mats.deskMonitorStaticScreen;
+          const faceMats: THREE.MeshStandardMaterial[] = [
+            bezel,
+            bezel,
+            bezel,
+            bezel,
+            screen,
+            bezel,
+          ];
+          const box = new THREE.BoxGeometry(monW, monH, monDepth);
+          const monMesh = new THREE.Mesh(box, faceMats);
+          monMesh.rotation.y = monRotY;
+          monMesh.position.set(monCx, deskSurfaceY + monH * 0.5, monCz);
+          staticMonitorMeshes.push(monMesh);
+        } else {
+          const mon = new THREE.BoxGeometry(monW, monH, monDepth);
+          mon.rotateY(monRotY);
+          mon.translate(monCx, deskSurfaceY + monH * 0.5, monCz);
+          miscGeoms.push(mon);
+        }
+
         const baseH = 0.06 * deskScale;
         const base = new THREE.BoxGeometry(
           0.14 * deskScale,
           baseH,
           0.12 * deskScale,
         );
-        base.translate(monCx, deskSurfaceY + baseH * 0.5, pz - dHalfZ * 0.2);
+        base.rotateY(monRotY);
+        base.translate(monCx, deskSurfaceY + baseH * 0.5, monCz);
         metalGeoms.push(base);
 
-        /* Keyboard between monitor and chair; orientation matches desk facing. */
+        if (monitorStatic) {
+          const monSeed =
+            (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0xdeadbeef) >>> 0;
+          let ax = 0;
+          let az = 0;
+          if (rot === 0) az = 0.12;
+          else if (rot === 2) az = -0.12;
+          else if (rot === 1) ax = 0.12;
+          else ax = -0.12;
+          deskStaticMonitors.push({
+            cx: _cx,
+            cz: _cz,
+            idx: deskStaticMonitors.length,
+            x: ox + monCx + ax,
+            y: deskSurfaceY + monH * 0.42,
+            z: oz + monCz + az,
+            seed: monSeed,
+          });
+        }
+
+        /* Keyboard between monitor (back of desk) and chair — closer to the player than the monitor. */
         const kbW = 0.44 * deskScale;
         const kbD = 0.14 * deskScale;
         const kbT = 0.022 * deskScale;
-        const kbGap = 0.17 * deskScale;
+        const kbGap = 0.2 * deskScale;
         let kbx = monCx;
         let kbz = monCz;
-        if (rot === 0) kbz += kbGap;
-        else if (rot === 2) kbz -= kbGap;
-        else if (rot === 1) kbx += kbGap;
-        else kbx -= kbGap;
+        if (rot === 0) kbz = monCz + kbGap;
+        else if (rot === 2) kbz = monCz - kbGap;
+        else if (rot === 1) kbx = monCx + kbGap;
+        else kbx = monCx - kbGap;
 
         let kbGeom: THREE.BoxGeometry;
         if (rot === 0 || rot === 2) {
@@ -623,7 +687,7 @@ export function appendChunkFurniture(
 
         const keyPitch = 0.038 * deskScale;
         const keyW = 0.032 * deskScale;
-        const keyD = 0.028 * deskScale;
+        const keyDk = 0.028 * deskScale;
         const keyH = 0.008 * deskScale;
         const keyY = deskSurfaceY + kbT + keyH * 0.5;
         const rowStarts: { ox: number; oz: number; nx: number; nz: number }[] =
@@ -641,7 +705,7 @@ export function appendChunkFurniture(
         const keyCols = rot === 0 || rot === 2 ? 6 : 5;
         for (const row of rowStarts) {
           for (let i = 0; i < keyCols; i++) {
-            const kgx = new THREE.BoxGeometry(keyW, keyH, keyD);
+            const kgx = new THREE.BoxGeometry(keyW, keyH, keyDk);
             kgx.translate(
               kbx + row.ox + i * row.nx * keyPitch,
               keyY,
@@ -656,7 +720,7 @@ export function appendChunkFurniture(
         const phz = pz + dHalfZ * 0.45;
         const phoneSeed =
           (Math.floor(rnd() * 0x1fffffff) ^ seed ^ d * 0x9e3779b9) >>> 0;
-        const phoneRings = rnd() < 0.4;
+        const phoneRings = rnd() < 0.62;
         const bw = 0.06 * deskScale;
         const bh = 0.01 * deskScale;
         const bd = 0.11 * deskScale;
@@ -705,7 +769,7 @@ export function appendChunkFurniture(
           deskSurfaceY + paperT * 0.5,
           pz - dHalfZ * 0.15,
         );
-        miscGeoms.push(pg);
+        deskPaperGeoms.push(pg);
       }
       if (hasPen) {
         const penH = 0.012 * deskScale;
@@ -719,7 +783,7 @@ export function appendChunkFurniture(
           deskSurfaceY + penH * 0.5,
           pz + dHalfZ * 0.35,
         );
-        plasticGeoms.push(pen);
+        deskPencilGeoms.push(pen);
       }
 
       thoughtProbes.push({
@@ -920,7 +984,14 @@ export function appendChunkFurniture(
   if (metalGeoms.length) fg.add(mergeFromGeoms(metalGeoms, metalMat));
   if (fabricGeoms.length) fg.add(mergeFromGeoms(fabricGeoms, fabricMat));
   if (plasticGeoms.length) fg.add(mergeFromGeoms(plasticGeoms, plasticMat));
+  if (deskPaperGeoms.length) {
+    fg.add(mergeFromGeoms(deskPaperGeoms, mats.deskPaper));
+  }
+  if (deskPencilGeoms.length) {
+    fg.add(mergeFromGeoms(deskPencilGeoms, mats.deskPencil));
+  }
   if (miscGeoms.length) fg.add(mergeFromGeoms(miscGeoms, miscMat));
+  for (const sm of staticMonitorMeshes) fg.add(sm);
   for (const pm of ringingPhoneMeshes) fg.add(pm);
   if (fg.children.length) group.add(fg);
 

@@ -55,19 +55,24 @@ function makeDistortionCurve(amount: number): Float32Array {
 }
 
 /**
- * Chase ambience bus level (into horror master). Tuned for ~50% OS volume + in-game slider ~50%.
+ * Chase drone (`ambient_horror` / osc fallback) — kept low so office + stingers read over it.
+ * Roars, grunts, and aggro hits use separate envelopes into the same horror master.
  */
-const CHASE_BUS_PEAK = 0.58;
-/** Idle grunts only within about one room; closer is silent (chase / other layers). */
+/** Chase bus gain (multiplied by loop layer gain). */
+const CHASE_BUS_PEAK = 0.2;
+/** Loop layer when sample is playing vs oscillator fallback. */
+const CHASE_LOOP_GAIN_BUFFER = 0.24;
+const CHASE_LOOP_GAIN_FALLBACK = 0.12;
+/** Idle grunts: audible to ~2 rooms; very close is silent (other layers). */
 const GRUNT_DIST_MIN = 3.6;
-const GRUNT_DIST_MAX = CHUNK_SIZE * 1.02;
+const GRUNT_DIST_MAX = CHUNK_SIZE * 2.08;
 
-/** At dist (m): 1 = full CHASE_BUS_PEAK, down to ~0.28 when on top of the creature. */
+/** At dist (m): 1 = full CHASE_BUS_PEAK, down to ~0.12 when on top of the creature. */
 function chaseProximityGainMul(distToPlayer: number): number {
   if (distToPlayer >= 22) return 1;
-  if (distToPlayer <= 2.5) return 0.28;
+  if (distToPlayer <= 2.5) return 0.12;
   const t = (distToPlayer - 2.5) / (22 - 2.5);
-  return 0.28 + t * t * 0.72;
+  return 0.12 + t * t * 0.88;
 }
 
 export class Level1HorrorAudio {
@@ -91,7 +96,7 @@ export class Level1HorrorAudio {
     if (this.built) return;
     this.ctx = ctx;
     const m = ctx.createGain();
-    m.gain.value = 0.52;
+    m.gain.value = 0.64;
     m.connect(destination);
 
     const grunt = ctx.createGain();
@@ -189,7 +194,7 @@ export class Level1HorrorAudio {
     pulse.type = "sine";
     pulse.frequency.value = 3.2;
     const pg = ctx.createGain();
-    pg.gain.value = 0.09;
+    pg.gain.value = 0.034;
     pulse.connect(pg);
     pg.connect(trem.gain);
     pulse.start(t);
@@ -207,7 +212,7 @@ export class Level1HorrorAudio {
       g.gain.cancelScheduledValues(t);
       g.gain.setTargetAtTime(CHASE_BUS_PEAK, t, 0.05);
       loopG.gain.cancelScheduledValues(t);
-      loopG.gain.setTargetAtTime(0.58, t, 0.08);
+      loopG.gain.setTargetAtTime(CHASE_LOOP_GAIN_BUFFER, t, 0.08);
     }
   }
 
@@ -243,8 +248,8 @@ export class Level1HorrorAudio {
       lp.Q.value = 0.4;
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0001, t0);
-      env.gain.exponentialRampToValueAtTime(0.66, t0 + 0.08);
-      env.gain.setValueAtTime(0.58, t0 + Math.min(2.2, buf.duration * 0.55));
+      env.gain.exponentialRampToValueAtTime(0.74, t0 + 0.08);
+      env.gain.setValueAtTime(0.64, t0 + Math.min(2.2, buf.duration * 0.55));
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(3.4, buf.duration + 0.15));
       src.connect(hp);
       hp.connect(lp);
@@ -254,7 +259,42 @@ export class Level1HorrorAudio {
       src.stop(t0 + Math.min(buf.duration + 0.05, 4.2));
       return;
     }
-    this.playFallbackRoar(t0, dest, 3.1, 0.62);
+    this.playFallbackRoar(t0, dest, 3.1, 0.74);
+  }
+
+  /** Quiet, muffled roar — implies something far off in the halls. */
+  playDistantMonsterRumble(): void {
+    const ctx = this.ctx;
+    const dest = this.master;
+    if (!ctx || !dest) return;
+    const buf = this.roarBuffer;
+    const t0 = ctx.currentTime;
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = 0.66 + Math.random() * 0.08;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 160;
+      hp.Q.value = 0.45;
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 480;
+      lp.Q.value = 0.55;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.exponentialRampToValueAtTime(0.19, t0 + 0.2);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.55);
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(env);
+      env.connect(dest);
+      const startOff = buf.duration * (0.06 + Math.random() * 0.12);
+      const slice = Math.min(buf.duration * 0.5, 2.6);
+      src.start(t0, startOff, slice);
+      return;
+    }
+    this.playFallbackRoar(t0, dest, 1.75, 0.1);
   }
 
   playAggroYell(): void {
@@ -276,7 +316,7 @@ export class Level1HorrorAudio {
       bp.Q.value = 0.55;
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0001, t0);
-      env.gain.exponentialRampToValueAtTime(0.56, t0 + 0.04);
+      env.gain.exponentialRampToValueAtTime(0.6, t0 + 0.04);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(1.35, buf.duration * 0.42));
       src.connect(sh);
       sh.connect(bp);
@@ -289,7 +329,7 @@ export class Level1HorrorAudio {
     const { src, out } = makeNoiseBurst(ctx, 0.62, 340);
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(0.48, t0 + 0.04);
+    env.gain.exponentialRampToValueAtTime(0.56, t0 + 0.04);
     env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.58);
     out.connect(env);
     env.connect(dest);
@@ -330,7 +370,7 @@ export class Level1HorrorAudio {
   }
 
   /**
-   * While chase audio is active, pull master chase bus down slightly when the player is very close
+   * While chase audio is active, pull master chase bus down when the player is very close
    * (loud layers stack uncomfortably in tight corridors).
    */
   tickMonsterEncounterMix(distToPlayer: number, chaseActive: boolean): void {
@@ -365,7 +405,7 @@ export class Level1HorrorAudio {
       sh.oversample = "2x";
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0001, t0);
-      env.gain.exponentialRampToValueAtTime(sprinting ? 0.36 : 0.25, t0 + 0.025);
+      env.gain.exponentialRampToValueAtTime(sprinting ? 0.3 : 0.22, t0 + 0.025);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.min(0.28, buf.duration * 0.95));
       src.connect(hp);
       hp.connect(sh);
@@ -382,7 +422,7 @@ export class Level1HorrorAudio {
     sub.frequency.exponentialRampToValueAtTime(36, t0 + 0.12);
     const sg = ctx.createGain();
     sg.gain.setValueAtTime(0.0001, t0);
-    sg.gain.exponentialRampToValueAtTime(sprinting ? 0.34 : 0.22, t0 + 0.016);
+    sg.gain.exponentialRampToValueAtTime(sprinting ? 0.28 : 0.18, t0 + 0.016);
     sg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
     sub.connect(sg);
     const { src, out } = makeNoiseBurst(ctx, 0.072, 72 + Math.random() * 55);
@@ -393,7 +433,7 @@ export class Level1HorrorAudio {
     out.connect(lpN);
     const ng = ctx.createGain();
     ng.gain.setValueAtTime(0.0001, t0);
-    ng.gain.exponentialRampToValueAtTime(0.26, t0 + 0.01);
+    ng.gain.exponentialRampToValueAtTime(0.21, t0 + 0.01);
     ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
     lpN.connect(ng);
     const mix = ctx.createGain();
@@ -429,7 +469,13 @@ export class Level1HorrorAudio {
       g.gain.cancelScheduledValues(t);
       g.gain.setTargetAtTime(CHASE_BUS_PEAK, t, 0.05);
       loopG.gain.cancelScheduledValues(t);
-      loopG.gain.setTargetAtTime(this.chaseAmbienceBuffer && this.chaseStarted ? 0.58 : 0.3, t, 0.08);
+      loopG.gain.setTargetAtTime(
+        this.chaseAmbienceBuffer && this.chaseStarted
+          ? CHASE_LOOP_GAIN_BUFFER
+          : CHASE_LOOP_GAIN_FALLBACK,
+        t,
+        0.08,
+      );
     } else {
       g.gain.cancelScheduledValues(t);
       g.gain.setTargetAtTime(0.0001, t, 0.14);
@@ -452,7 +498,7 @@ export class Level1HorrorAudio {
       o.type = "sawtooth";
       o.frequency.value = f;
       const gn = ctx.createGain();
-      gn.gain.value = f < 60 ? 0.055 : 0.028;
+      gn.gain.value = f < 60 ? 0.026 : 0.014;
       const lp = ctx.createBiquadFilter();
       lp.type = "lowpass";
       lp.frequency.value = 380;
@@ -479,11 +525,11 @@ export class Level1HorrorAudio {
     this.chaseStarted = false;
   }
 
-  updateGrunts(dt: number, distToPlayer: number, aggro: boolean): void {
+  updateGrunts(dt: number, distToPlayer: number): void {
     const g = this.gruntGain;
     const ctx = this.ctx;
     if (!g || !ctx) return;
-    if (aggro || distToPlayer > GRUNT_DIST_MAX || distToPlayer < GRUNT_DIST_MIN) {
+    if (distToPlayer > GRUNT_DIST_MAX || distToPlayer < GRUNT_DIST_MIN) {
       const t = ctx.currentTime;
       g.gain.setTargetAtTime(0.0001, t, 0.1);
       return;
@@ -491,7 +537,7 @@ export class Level1HorrorAudio {
     const prox =
       1 - (distToPlayer - GRUNT_DIST_MIN) / (GRUNT_DIST_MAX - GRUNT_DIST_MIN);
     const t = ctx.currentTime;
-    g.gain.setTargetAtTime(0.03 + prox * 0.14, t, 0.08);
+    g.gain.setTargetAtTime(0.048 + prox * 0.195, t, 0.08);
 
     this.gruntTimer -= dt;
     if (this.gruntTimer > 0) return;
@@ -514,7 +560,7 @@ export class Level1HorrorAudio {
       sh.curve = makeDistortionCurve(2.55 + prox * 1.45);
       sh.oversample = "2x";
       const env = ctx.createGain();
-      const peak = (0.38 + prox * 0.52) * 0.62;
+      const peak = (0.38 + prox * 0.52) * 0.72;
       env.gain.setValueAtTime(0.0001, t0);
       env.gain.exponentialRampToValueAtTime(peak, t0 + 0.02);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + sliceDur + 0.06);
@@ -528,7 +574,7 @@ export class Level1HorrorAudio {
     const { src, out } = makeNoiseBurst(ctx, 0.14, 220 + Math.random() * 220);
     const mg = ctx.createGain();
     mg.gain.setValueAtTime(0.0001, t0);
-    mg.gain.exponentialRampToValueAtTime((0.35 + prox * 0.45) * 0.62, t0 + 0.012);
+    mg.gain.exponentialRampToValueAtTime((0.35 + prox * 0.45) * 0.72, t0 + 0.012);
     mg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
     out.connect(mg);
     mg.connect(g);

@@ -9,6 +9,22 @@ import {
   DeskPhoneRingManager,
   type DeskPhoneRecord,
 } from "./deskPhoneRing";
+import {
+  MonitorStaticNoiseManager,
+  type DeskStaticMonitorRecord,
+} from "./deskMonitorStatic";
+
+function audioBasePath(): string {
+  const b = import.meta.env.BASE_URL;
+  return b.endsWith("/") ? b : `${b}/`;
+}
+
+async function fetchDecodeAudio(ctx: AudioContext, url: string): Promise<AudioBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+  const arr = await res.arrayBuffer();
+  return await ctx.decodeAudioData(arr.slice(0));
+}
 
 function getAudioContextCtor(): typeof AudioContext {
   const w = window as unknown as {
@@ -45,14 +61,23 @@ function createFanNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
   return buf;
 }
 
-/** Default slider position (0–1); paired with OUTPUT_GAIN_CAP for ~50% Mac volume comfort. */
-export const DEFAULT_VOLUME_01 = 0.5;
+/** Default slider position (0–1); slightly above mid for laptop listening. */
+export const DEFAULT_VOLUME_01 = 0.54;
 
 /**
- * Effective linear gain after the volume slider (before `AudioContext.destination`).
- * With OS volume ~50% and slider ~50%, total level stays listenable without peaking hot.
+ * Linear gain = `volume01 * OUTPUT_GAIN_CAP` before `AudioContext.destination`.
+ * At slider 100% this is unity; leave a touch of in-game headroom via the slider, not extra cap.
  */
-const OUTPUT_GAIN_CAP = 0.92;
+const OUTPUT_GAIN_CAP = 1;
+
+/**
+ * Sub-master gains into the ambience envelope (before user volume).
+ * Footsteps / phones / static / office bed are loud vs the chase drone (tuned in `level1Audio`).
+ */
+const BUS_FOOTSTEP_SFX = 0.49;
+const BUS_DESK_PHONE = 0.34;
+const BUS_MONITOR_STATIC = 0.29;
+const BUS_LEVEL1_HORROR = 0.68;
 
 export class BackroomsAmbience {
   private ctx: AudioContext | null = null;
@@ -66,6 +91,7 @@ export class BackroomsAmbience {
   /** Footsteps mix into the same envelope + master gain as ambience (volume / mute). */
   private footstepMaster: GainNode | null = null;
   private deskPhoneRings: DeskPhoneRingManager | null = null;
+  private monitorStaticNoise: MonitorStaticNoiseManager | null = null;
 
   private fanNoiseOut: AudioNode | null = null;
   private fanPerLocationGains: GainNode[] = [];
@@ -73,6 +99,14 @@ export class BackroomsAmbience {
 
   /** Extra buses (Level 1 horror) mixed before the master envelope. */
   private horrorSink: GainNode | null = null;
+
+  /** Glass break sample when fluorescents die (`public/audio/glass_break_oga.wav`). */
+  private glassBreakBuffer: AudioBuffer | null = null;
+  private glassBreakLoadStarted = false;
+
+  /** Exit door “locked handle” try (`public/audio/mixkit_shut_and_lock_2849.mp3`). */
+  private doorLockedBuffer: AudioBuffer | null = null;
+  private doorLockedLoadStarted = false;
 
   private volume01 = DEFAULT_VOLUME_01;
   private muted = false;
@@ -140,6 +174,32 @@ export class BackroomsAmbience {
     this.applyUserOutput();
 
     this.beginModulation(ctx);
+    this.kickoffGlassBreakLoad(ctx);
+    this.kickoffDoorLockedLoad(ctx);
+  }
+
+  private kickoffGlassBreakLoad(ctx: AudioContext): void {
+    if (this.glassBreakLoadStarted) return;
+    this.glassBreakLoadStarted = true;
+    void fetchDecodeAudio(ctx, `${audioBasePath()}audio/glass_break_oga.wav`)
+      .then((buf) => {
+        this.glassBreakBuffer = buf;
+      })
+      .catch(() => {
+        /* procedural fallback in playLightBulbExplosion */
+      });
+  }
+
+  private kickoffDoorLockedLoad(ctx: AudioContext): void {
+    if (this.doorLockedLoadStarted) return;
+    this.doorLockedLoadStarted = true;
+    void fetchDecodeAudio(ctx, `${audioBasePath()}audio/mixkit_shut_and_lock_2849.mp3`)
+      .then((buf) => {
+        this.doorLockedBuffer = buf;
+      })
+      .catch(() => {
+        /* no-op if missing */
+      });
   }
 
   /** Short carpet-style footstep; no-op until `start()` has run and context is running. */
@@ -176,7 +236,7 @@ export class BackroomsAmbience {
     lp.Q.value = 0.65;
 
     const g = ctx.createGain();
-    const peak = sprint ? 0.38 : 0.31;
+    const peak = sprint ? 0.48 : 0.4;
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(peak, t0 + 0.007);
     g.gain.exponentialRampToValueAtTime(0.002, t0 + dur);
@@ -210,9 +270,9 @@ export class BackroomsAmbience {
       o.stop(t0 + delay + decay + 0.04);
     };
 
-    ring(1318, 0, 0.18, 0.32);
-    ring(1760, 0.055, 0.14, 0.28);
-    ring(2093, 0.11, 0.09, 0.22);
+    ring(1318, 0, 0.24, 0.32);
+    ring(1760, 0.055, 0.2, 0.28);
+    ring(2093, 0.11, 0.13, 0.22);
 
     const click = ctx.createBufferSource();
     const n = Math.max(1, Math.ceil(ctx.sampleRate * 0.028));
@@ -227,13 +287,125 @@ export class BackroomsAmbience {
     bp.frequency.value = 900;
     const cg = ctx.createGain();
     cg.gain.setValueAtTime(0.0001, t0);
-    cg.gain.linearRampToValueAtTime(0.09, t0 + 0.004);
+    cg.gain.linearRampToValueAtTime(0.13, t0 + 0.004);
     cg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
     click.connect(bp);
     bp.connect(cg);
     cg.connect(this.footstepMaster);
     click.start(t0);
     click.stop(t0 + 0.06);
+  }
+
+  /**
+   * Sharp burst + electrical sag when fluorescents die (same bus as footsteps / key stinger).
+   */
+  playLightBulbExplosion(): void {
+    if (!this.ctx || !this.footstepMaster) return;
+    const ctx = this.ctx;
+    if (ctx.state !== "running") return;
+
+    const t0 = ctx.currentTime;
+    const glass = this.glassBreakBuffer;
+    if (glass) {
+      const src = ctx.createBufferSource();
+      src.buffer = glass;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 70;
+      hp.Q.value = 0.5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 11000;
+      lp.Q.value = 0.45;
+      const gGlass = ctx.createGain();
+      const peak = 0.46;
+      const dur = Math.min(glass.duration + 0.08, 2.2);
+      gGlass.gain.setValueAtTime(0.0001, t0);
+      gGlass.gain.exponentialRampToValueAtTime(peak, t0 + 0.018);
+      gGlass.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(gGlass);
+      gGlass.connect(this.footstepMaster);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    }
+
+    const n = Math.max(1, Math.ceil(ctx.sampleRate * 0.2));
+    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let leak = 0;
+    for (let i = 0; i < n; i++) {
+      const w = (Math.random() * 2 - 1) * (1 - i / n);
+      leak = leak * 0.78 + w * 0.22;
+      const crack = (Math.random() > 0.93 ? 1 : 0) * (Math.random() * 2 - 1) * 0.75;
+      d[i] = Math.max(-1, Math.min(1, leak * 0.9 + crack));
+    }
+    const burst = ctx.createBufferSource();
+    burst.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 240;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 2600;
+    bp.Q.value = 0.55;
+    const gBurst = ctx.createGain();
+    const burstPeak = glass ? 0.19 : 0.52;
+    gBurst.gain.setValueAtTime(0.0001, t0);
+    gBurst.gain.exponentialRampToValueAtTime(burstPeak, t0 + 0.0015);
+    gBurst.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
+    burst.connect(hp);
+    hp.connect(bp);
+    bp.connect(gBurst);
+    gBurst.connect(this.footstepMaster);
+    burst.start(t0);
+    burst.stop(t0 + 0.21);
+
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(480, t0);
+    o.frequency.exponentialRampToValueAtTime(38, t0 + 0.095);
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = 3200;
+    f.Q.value = 0.55;
+    const gTone = ctx.createGain();
+    const tonePeak = glass ? 0.07 : 0.15;
+    gTone.gain.setValueAtTime(0.0001, t0);
+    gTone.gain.exponentialRampToValueAtTime(tonePeak, t0 + 0.005);
+    gTone.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+    o.connect(f);
+    f.connect(gTone);
+    gTone.connect(this.footstepMaster);
+    o.start(t0);
+    o.stop(t0 + 0.125);
+  }
+
+  /** One-shot when the player tries the locked exit handle; no-op until buffer is loaded. */
+  playDoorHandleLocked(): void {
+    if (!this.ctx || !this.footstepMaster) return;
+    const ctx = this.ctx;
+    if (ctx.state !== "running") return;
+    const buf = this.doorLockedBuffer;
+    if (!buf) return;
+
+    const t0 = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 80;
+    const g = ctx.createGain();
+    const dur = Math.min(buf.duration + 0.04, 1.35);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(this.footstepMaster);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
   }
 
   /** Positional desk-phone rings; no-op until `start()` and context running. */
@@ -244,6 +416,13 @@ export class BackroomsAmbience {
     this.deskPhoneRings?.update(phones, camera);
   }
 
+  updateDeskStaticMonitors(
+    monitors: readonly DeskStaticMonitorRecord[],
+    camera: THREE.Camera,
+  ): void {
+    this.monitorStaticNoise?.update(monitors, camera);
+  }
+
   /** Fade out and suspend (optional; pointer unlock no longer calls this by default). */
   stop(): void {
     for (const id of this.intervals) {
@@ -252,6 +431,7 @@ export class BackroomsAmbience {
     this.intervals.length = 0;
 
     this.deskPhoneRings?.dispose();
+    this.monitorStaticNoise?.dispose();
 
     if (!this.ctx || !this.envelopeGain) return;
     const ctx = this.ctx;
@@ -274,19 +454,24 @@ export class BackroomsAmbience {
     user.gain.value = 0.0001;
 
     const footstepMaster = ctx.createGain();
-    footstepMaster.gain.value = 0.26;
+    footstepMaster.gain.value = BUS_FOOTSTEP_SFX;
     footstepMaster.connect(envelope);
     this.footstepMaster = footstepMaster;
 
     const phoneMaster = ctx.createGain();
-    phoneMaster.gain.value = 0.085;
+    phoneMaster.gain.value = BUS_DESK_PHONE;
     phoneMaster.connect(envelope);
     this.deskPhoneRings = new DeskPhoneRingManager(ctx, phoneMaster);
+
+    const monitorStaticMaster = ctx.createGain();
+    monitorStaticMaster.gain.value = BUS_MONITOR_STATIC;
+    monitorStaticMaster.connect(envelope);
+    this.monitorStaticNoise = new MonitorStaticNoiseManager(ctx, monitorStaticMaster);
 
     bus.connect(envelope);
 
     const horrorSink = ctx.createGain();
-    horrorSink.gain.value = 0.58;
+    horrorSink.gain.value = BUS_LEVEL1_HORROR;
     horrorSink.connect(envelope);
     this.horrorSink = horrorSink;
 
@@ -299,7 +484,7 @@ export class BackroomsAmbience {
     const humMix = ctx.createGain();
     humMix.gain.value = 1;
     this.humGain = ctx.createGain();
-    this.humGain.gain.value = 0.046;
+    this.humGain.gain.value = 0.083;
     humMix.connect(this.humGain);
     this.humGain.connect(bus);
 
@@ -317,7 +502,7 @@ export class BackroomsAmbience {
       o.frequency.value = p.f;
       o.detune.value = (Math.random() - 0.5) * 7;
       const g = ctx.createGain();
-      g.gain.value = p.w * 0.022;
+      g.gain.value = p.w * 0.032;
       o.connect(g);
       g.connect(humMix);
       o.start();
@@ -336,14 +521,14 @@ export class BackroomsAmbience {
     airLp.frequency.value = 265;
     airLp.Q.value = 0.58;
     const airGain = ctx.createGain();
-    airGain.gain.value = 0.048;
+    airGain.gain.value = 0.086;
 
     const hissHp = ctx.createBiquadFilter();
     hissHp.type = "highpass";
     hissHp.frequency.value = 3400;
     hissHp.Q.value = 0.5;
     const hissGain = ctx.createGain();
-    hissGain.gain.value = 0.01;
+    hissGain.gain.value = 0.022;
 
     ns.connect(airLp);
     airLp.connect(airGain);
@@ -385,7 +570,7 @@ export class BackroomsAmbience {
     const fanSum = ctx.createGain();
     fanSum.gain.value = 1;
     const fanMaster = ctx.createGain();
-    fanMaster.gain.value = 0.022;
+    fanMaster.gain.value = 0.079;
     fanSum.connect(fanMaster);
     fanMaster.connect(bus);
 
@@ -433,7 +618,7 @@ export class BackroomsAmbience {
           g = s * s;
         }
         const air = 1 / (1 + dist * dist * 0.028);
-        g *= Math.min(1, air * 1.15);
+        g *= Math.min(1, air * 1.55);
       }
       const gn = this.fanPerLocationGains[i]!;
       gn.gain.cancelScheduledValues(tNow);
@@ -467,7 +652,7 @@ export class BackroomsAmbience {
     const flicker = window.setInterval(() => {
       if (!this.humGain) return;
       const t = ctx.currentTime;
-      const base = 0.046;
+      const base = 0.083;
       const dip = base * (0.66 + Math.random() * 0.32);
       this.humGain.gain.setTargetAtTime(dip, t, 0.18);
     }, 2200 + Math.random() * 3200);

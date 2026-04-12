@@ -1,5 +1,39 @@
 import * as THREE from "three";
 
+function createMonitorStaticPlaceholderTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  let leak = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const wn = Math.random() * 2 - 1;
+      leak = leak * 0.82 + wn * 0.18;
+      const v = Math.max(0, Math.min(255, 90 + leak * 95));
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.fillStyle = "rgba(0,0,0,0.12)";
+  for (let y = 0; y < h; y += 2) {
+    ctx.fillRect(0, y, w, 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.5, 1.5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeWallpaperTexture(): THREE.CanvasTexture {
   const w = 256;
   const h = 256;
@@ -136,6 +170,14 @@ export type BackroomsMaterials = {
   floor: THREE.MeshStandardMaterial;
   /** Bright emissive “screen” strip on ringing desk phones (body stays dark). */
   deskPhoneRinging: THREE.MeshStandardMaterial;
+  /** Dead CRT housing — all faces except the screen. */
+  deskMonitorBezel: THREE.MeshStandardMaterial;
+  /** Front face only: static / snow map (placeholder → bundled CC0 noise). */
+  deskMonitorStaticScreen: THREE.MeshStandardMaterial;
+  /** Loose paper sheets on desks. */
+  deskPaper: THREE.MeshStandardMaterial;
+  /** Desk pen modeled as a yellow wood pencil. */
+  deskPencil: THREE.MeshStandardMaterial;
   ceiling: THREE.MeshStandardMaterial;
   lightPanel: THREE.MeshStandardMaterial;
   trim: THREE.MeshStandardMaterial;
@@ -183,6 +225,35 @@ export function createBackroomsMaterials(
     metalness: 0,
     emissive: new THREE.Color("#ffffff"),
     emissiveIntensity: 0.72,
+  });
+
+  const deskMonitorBezel = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#030303"),
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+
+  const monitorStaticTex = createMonitorStaticPlaceholderTexture();
+  const deskMonitorStaticScreen = new THREE.MeshStandardMaterial({
+    map: monitorStaticTex,
+    emissiveMap: monitorStaticTex,
+    color: new THREE.Color("#ffffff"),
+    emissive: new THREE.Color("#ffffff"),
+    emissiveIntensity: 0.38,
+    roughness: 0.5,
+    metalness: 0.06,
+  });
+
+  const deskPaper = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#f7f6f2"),
+    roughness: 0.88,
+    metalness: 0,
+  });
+
+  const deskPencil = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#e4b84a"),
+    roughness: 0.62,
+    metalness: 0.04,
   });
 
   const ceiling = new THREE.MeshStandardMaterial({
@@ -255,6 +326,10 @@ export function createBackroomsMaterials(
     wall,
     floor,
     deskPhoneRinging,
+    deskMonitorBezel,
+    deskMonitorStaticScreen,
+    deskPaper,
+    deskPencil,
     ceiling,
     lightPanel,
     trim,
@@ -272,6 +347,11 @@ export function createBackroomsMaterials(
       wall.dispose();
       floor.dispose();
       deskPhoneRinging.dispose();
+      deskMonitorBezel.dispose();
+      if (deskMonitorStaticScreen.map) deskMonitorStaticScreen.map.dispose();
+      deskMonitorStaticScreen.dispose();
+      deskPaper.dispose();
+      deskPencil.dispose();
       ceiling.dispose();
       lightPanel.dispose();
       trim.dispose();

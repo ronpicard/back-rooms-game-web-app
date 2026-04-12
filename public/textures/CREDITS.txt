@@ -1,0 +1,6 @@
+monitor-static-cc0.png
+  Source: Calinou / free-blue-noise-textures, file 256_256/LDR_LLL1_0.png
+  License: CC0 1.0 Universal
+  https://github.com/Calinou/free-blue-noise-textures
+
+Used as a CRT-style static / snow overlay on dead monitor screens (front face only).
