@@ -76,6 +76,14 @@ function syncMobileTouchHtmlClass(): void {
 mqCoarseTouch.addEventListener("change", syncMobileTouchHtmlClass);
 syncMobileTouchHtmlClass();
 
+/** Touch screen without `pointer: coarse` (some phones/tablets) still need canvas + audio unlock. */
+function touchInputForGame(): boolean {
+  return (
+    isMobileTouchUi() ||
+    (typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 0)
+  );
+}
+
 function layoutSeedFromUrl(): number {
   const q = new URLSearchParams(window.location.search).get("seed");
   if (q === null || q === "") return LEVEL_LAYOUT_SEED;
@@ -434,7 +442,35 @@ async function bootstrap(): Promise<void> {
 
   const player = new PlayerController(camera, canvas);
   const ambience = new BackroomsAmbience();
+
+  let html5AudioPrimed = false;
+  /** iOS often requires unlocking the HTML media pipeline before Web Audio will output. */
+  function primeHtml5AudioFromGesture(): void {
+    if (html5AudioPrimed) return;
+    html5AudioPrimed = true;
+    try {
+      const el = new Audio();
+      el.setAttribute("playsinline", "true");
+      el.preload = "auto";
+      el.src =
+        "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      const p = el.play();
+      if (p !== undefined) {
+        void p
+          .then(() => {
+            el.remove();
+          })
+          .catch(() => {
+            /* autoplay policy — Web Audio path may still work */
+          });
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   function onEngageGameAudio(): void {
+    primeHtml5AudioFromGesture();
     ambience.start();
     ambience.ensureContextRunning();
     ambience.prepareLevel1Horror(horrorAudio);
@@ -700,12 +736,11 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  const unlockAudioOnMobileTouch = (): void => {
-    if (!isMobileTouchUi()) return;
+  const unlockAudioFromTouch = (): void => {
     onEngageGameAudio();
   };
 
-  mobileSettingsBtn?.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+  mobileSettingsBtn?.addEventListener("touchstart", unlockAudioFromTouch, {
     passive: true,
   });
   mobileSettingsBtn?.addEventListener("click", (e) => {
@@ -714,7 +749,7 @@ async function bootstrap(): Promise<void> {
     toggleSettings();
   });
 
-  mobileSprintBtn?.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+  mobileSprintBtn?.addEventListener("touchstart", unlockAudioFromTouch, {
     passive: true,
   });
   mobileSprintBtn?.addEventListener("click", (e) => {
@@ -724,9 +759,9 @@ async function bootstrap(): Promise<void> {
     syncMobileSprintButton();
   });
 
-  /* Any first/ongoing touch on the page: unlock audio in the capture-phase touch stack (GitHub Pages / mobile Chrome). */
-  if (isMobileTouchUi()) {
-    window.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+  /* Any touch on the page (capture): unlock before children; not gated on `pointer: coarse`. */
+  if (typeof window !== "undefined" && "ontouchstart" in window) {
+    window.addEventListener("touchstart", unlockAudioFromTouch, {
       capture: true,
       passive: true,
     });
@@ -739,12 +774,21 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener(
     "touchstart",
     (e) => {
-      if (!isMobileTouchUi() || settingsOpen || gameEnded !== "none") return;
+      if (!touchInputForGame() || settingsOpen || gameEnded !== "none") return;
       /* First finger on the canvas = look; other fingers can use the D-pad at the same time. */
       if (touchLookId !== null) return;
       const t = e.changedTouches[0];
       if (!t) return;
-      engageMobilePlay();
+      if (isMobileTouchUi()) {
+        engageMobilePlay();
+      } else {
+        if (!player.touchNavigationActive) {
+          player.setTouchNavigationActive(true);
+          refreshHudEscHint();
+          refreshSettingsDetailHint();
+        }
+        onEngageGameAudio();
+      }
       touchLookId = t.identifier;
       lastTouchX = t.clientX;
       lastTouchY = t.clientY;
@@ -755,7 +799,7 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener(
     "touchmove",
     (e) => {
-      if (!isMobileTouchUi() || touchLookId === null) return;
+      if (!touchInputForGame() || touchLookId === null) return;
       const t = Array.from(e.touches).find((x) => x.identifier === touchLookId);
       if (!t) return;
       e.preventDefault();
@@ -779,7 +823,7 @@ async function bootstrap(): Promise<void> {
           }
         }
       }
-      if (isMobileTouchUi() && !settingsOpen && gameEnded === "none") {
+      if (touchInputForGame() && !settingsOpen && gameEnded === "none") {
         ambience.ensureContextRunning();
       }
     },

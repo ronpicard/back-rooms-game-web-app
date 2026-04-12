@@ -96,6 +96,11 @@ export class BackroomsAmbience {
   private fanNoiseOut: AudioNode | null = null;
   private fanPerLocationGains: GainNode[] = [];
   private fanSum: GainNode | null = null;
+  /** Bed sources are started only after `AudioContext` is `running` (iOS/WebKit quirk). */
+  private airNoiseSource: AudioBufferSourceNode | null = null;
+  private fanLoopSource: AudioBufferSourceNode | null = null;
+  private fanWhineOsc: OscillatorNode | null = null;
+  private bedSourcesPrimed = false;
 
   /** Extra buses (Level 1 horror) mixed before the master envelope. */
   private horrorSink: GainNode | null = null;
@@ -248,6 +253,35 @@ export class BackroomsAmbience {
     this.kickoffDoorLockedLoad(ctx);
   }
 
+  /** Oscillators / looped buffers must not `.start()` while the context is still suspended on iOS. */
+  private primeRunningBedSources(ctx: AudioContext): void {
+    if (this.bedSourcesPrimed || ctx !== this.ctx) return;
+    if (ctx.state !== "running") return;
+    this.bedSourcesPrimed = true;
+    for (const o of this.oscillators) {
+      try {
+        o.start();
+      } catch {
+        /* already started */
+      }
+    }
+    try {
+      this.airNoiseSource?.start();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.fanWhineOsc?.start();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.fanLoopSource?.start();
+    } catch {
+      /* ignore */
+    }
+  }
+
   private async resumeAndKick(ctx: AudioContext): Promise<void> {
     for (let attempt = 0; attempt < 14 && ctx === this.ctx; attempt++) {
       try {
@@ -261,6 +295,8 @@ export class BackroomsAmbience {
 
     if (ctx !== this.ctx) return;
     if (ctx.state !== "running") return;
+
+    this.primeRunningBedSources(ctx);
 
     if (!this.ambienceEnvelopeKicked) {
       this.ambienceEnvelopeKicked = true;
@@ -597,7 +633,6 @@ export class BackroomsAmbience {
       g.gain.value = p.w * 0.032;
       o.connect(g);
       g.connect(humMix);
-      o.start();
       this.oscillators.push(o);
     }
 
@@ -630,7 +665,7 @@ export class BackroomsAmbience {
     hissHp.connect(hissGain);
     hissGain.connect(bus);
 
-    ns.start();
+    this.airNoiseSource = ns;
 
     const fanBuf = createFanNoiseBuffer(ctx, 3.8);
     const fanSrc = ctx.createBufferSource();
@@ -653,7 +688,7 @@ export class BackroomsAmbience {
     const fanWhineGain = ctx.createGain();
     fanWhineGain.gain.value = 0.0025;
     fanWhine.connect(fanWhineGain);
-    fanWhine.start();
+    this.fanWhineOsc = fanWhine;
 
     fanSrc.connect(fanBp);
     fanBp.connect(fanLp);
@@ -668,7 +703,7 @@ export class BackroomsAmbience {
 
     this.fanNoiseOut = fanLp;
     this.fanSum = fanSum;
-    fanSrc.start();
+    this.fanLoopSource = fanSrc;
   }
 
   /**
