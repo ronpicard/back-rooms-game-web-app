@@ -182,12 +182,21 @@ body {
   }
 }
 
-.title-screen__blurb {
+.title-screen__story {
   margin: 0 0 1rem;
-  font-size: 0.95rem;
-  line-height: 1.55;
-  color: rgba(205, 190, 155, 0.88);
+  text-align: left;
   animation: title-fade-rise 0.85s ease 0.22s both;
+}
+
+.title-screen__story p {
+  margin: 0 0 0.52rem;
+  font-size: 0.86rem;
+  line-height: 1.52;
+  color: rgba(205, 190, 155, 0.9);
+}
+
+.title-screen__story p:last-child {
+  margin-bottom: 0;
 }
 
 .title-screen__bullets {
@@ -278,7 +287,7 @@ body {
   .title-screen__eyebrow,
   .title-screen__logo,
   .title-screen__logo-line--accent,
-  .title-screen__blurb,
+  .title-screen__story,
   .title-screen__bullets,
   .title-screen__start,
   .title-screen__hint {
@@ -287,7 +296,7 @@ body {
 
   .title-screen__eyebrow,
   .title-screen__logo,
-  .title-screen__blurb,
+  .title-screen__story,
   .title-screen__bullets,
   .title-screen__start {
     opacity: 1;

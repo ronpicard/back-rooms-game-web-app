@@ -1,5 +1,10 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { createBackroomsMaterials } from "./game/materials";
+import { LiminalWarpShader } from "./game/liminalScreenWarp";
 import { loadBundledMonitorStaticTexture } from "./game/monitorStaticTexture";
 import { CHUNK_SIZE, DOOR_WIDTH, TRIM_H, WALL_HEIGHT, WALL_T } from "./game/chunkBuilder";
 import { circleIntersectsSolidsYRange } from "./game/collision";
@@ -324,6 +329,19 @@ const camera = new THREE.PerspectiveCamera(
   85,
 );
 camera.layers.disable(1);
+
+const screenComposer = new EffectComposer(renderer);
+screenComposer.addPass(new RenderPass(scene, camera));
+const liminalWarpPass = new ShaderPass(LiminalWarpShader);
+screenComposer.addPass(liminalWarpPass);
+screenComposer.addPass(new OutputPass());
+
+const mqLiminalReduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+function syncLiminalWarpAmp(): void {
+  liminalWarpPass.uniforms.uAmp.value = mqLiminalReduceMotion.matches ? 0 : 1;
+}
+mqLiminalReduceMotion.addEventListener("change", syncLiminalWarpAmp);
+syncLiminalWarpAmp();
 
 scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.52));
 scene.add(new THREE.AmbientLight(0xfff0dc, 0.38));
@@ -1160,6 +1178,8 @@ async function bootstrap(): Promise<void> {
     renderer.setSize(bw, bh, false);
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
+    screenComposer.setSize(bw, bh);
+    screenComposer.setPixelRatio(renderer.getPixelRatio());
   }
 
   window.addEventListener("resize", applyRendererDrawingBufferSize);
@@ -1233,7 +1253,8 @@ async function bootstrap(): Promise<void> {
         thoughtLineEl,
         false,
       );
-      renderer.render(scene, camera);
+      liminalWarpPass.uniforms.uTime.value = timeSec;
+      screenComposer.render();
       incrementMirrorRenderGen();
       requestAnimationFrame(tick);
       return;
@@ -1472,7 +1493,8 @@ async function bootstrap(): Promise<void> {
       player.playInputActive() && gameEnded === "none",
     );
 
-    renderer.render(scene, camera);
+    liminalWarpPass.uniforms.uTime.value = timeSec;
+    screenComposer.render();
     incrementMirrorRenderGen();
     requestAnimationFrame(tick);
   }
