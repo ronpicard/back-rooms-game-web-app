@@ -99,6 +99,23 @@
       </div>
     </div>
     <canvas id="c"></canvas>
+    <div
+      id="audio-start-overlay"
+      class="audio-start-overlay hidden"
+      aria-hidden="true"
+      role="dialog"
+      aria-labelledby="audio-start-title"
+    >
+      <div class="audio-start-overlay__panel">
+        <h2 id="audio-start-title" class="audio-start-overlay__title">Enable sound</h2>
+        <p class="audio-start-overlay__text">
+          iPhone and iPad need a tap to start audio. Tap anywhere here to continue.
+        </p>
+        <button type="button" id="audio-start-btn" class="audio-start-overlay__btn">
+          Tap to start
+        </button>
+      </div>
+    </div>
     <div id="mobile-touch-ui" class="mobile-touch-ui" aria-hidden="true">
       <div class="mobile-dpad" role="group" aria-label="Move">
         <button type="button" class="mobile-dpad__btn mobile-dpad__btn--up" data-dpad="up" aria-label="Forward">

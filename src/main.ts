@@ -84,6 +84,138 @@ function touchInputForGame(): boolean {
   );
 }
 
+const audioStartOverlayEl = document.querySelector<HTMLDivElement>("#audio-start-overlay");
+const audioStartBtnEl = document.querySelector<HTMLButtonElement>("#audio-start-btn");
+/** While true, capture-phase touch must not call full unlock (overlay must get a dedicated tap). */
+let blockGlobalAudioUnlock = touchInputForGame();
+let audioStartOverlayDismissed = false;
+
+if (touchInputForGame()) {
+  audioStartOverlayEl?.classList.remove("hidden");
+  audioStartOverlayEl?.setAttribute("aria-hidden", "false");
+}
+
+function audioStartOverlayVisible(): boolean {
+  return Boolean(audioStartOverlayEl && !audioStartOverlayEl.classList.contains("hidden"));
+}
+
+/** Set from `bootstrap` once `onEngageGameAudio` exists; first `touchstart` may happen earlier. */
+let audioUnlockFromUi: (() => void) | null = null;
+
+/**
+ * Create/resume an `AudioContext` on the first touch **before** async bootstrap finishes.
+ * Without this, iOS users who tap while textures load never hit a valid unlock chain.
+ */
+function runEarlyIosAudioTouch(): void {
+  if (!("ontouchstart" in window)) return;
+  if (window.__brEarlyAudioCtx) {
+    void window.__brEarlyAudioCtx.resume().catch(() => {});
+    return;
+  }
+  const Ctor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return;
+  const ctx = new Ctor();
+  window.__brEarlyAudioCtx = ctx;
+  try {
+    void ctx.resume();
+  } catch {
+    /* ignore */
+  }
+  try {
+    const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    s.connect(g);
+    g.connect(ctx.destination);
+    const t = ctx.currentTime;
+    s.start(t);
+    s.stop(t + 1 / Math.max(1, ctx.sampleRate));
+  } catch {
+    /* ignore */
+  }
+}
+
+if (typeof window !== "undefined" && "ontouchstart" in window) {
+  window.addEventListener(
+    "touchstart",
+    () => {
+      runEarlyIosAudioTouch();
+      if (!blockGlobalAudioUnlock) audioUnlockFromUi?.();
+    },
+    { capture: true, passive: true },
+  );
+}
+
+/** Valid empty WAV for `<audio>` unlock (data URIs are flaky on iOS). */
+function makeSilentWavObjectUrl(): string {
+  const sampleRate = 44100;
+  const seconds = 0.4;
+  const n = Math.floor(sampleRate * seconds);
+  const dataSize = n * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const v = new DataView(buffer);
+  let p = 0;
+  const wStr = (s: string): void => {
+    for (let i = 0; i < s.length; i++) {
+      v.setUint8(p++, s.charCodeAt(i));
+    }
+  };
+  wStr("RIFF");
+  v.setUint32(p, 36 + dataSize, true);
+  p += 4;
+  wStr("WAVEfmt ");
+  v.setUint32(p, 16, true);
+  p += 4;
+  v.setUint16(p, 1, true);
+  p += 2;
+  v.setUint16(p, 1, true);
+  p += 2;
+  v.setUint32(p, sampleRate, true);
+  p += 4;
+  v.setUint32(p, sampleRate * 2, true);
+  p += 4;
+  v.setUint16(p, 2, true);
+  p += 2;
+  v.setUint16(p, 16, true);
+  p += 2;
+  wStr("data");
+  v.setUint32(p, dataSize, true);
+  p += 4;
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
+let html5UnlockUrl: string | null = null;
+let html5UnlockEl: HTMLAudioElement | null = null;
+
+function getOrCreateSilentWavUrl(): string {
+  if (html5UnlockUrl) return html5UnlockUrl;
+  html5UnlockUrl = makeSilentWavObjectUrl();
+  return html5UnlockUrl;
+}
+
+/** iOS Safari: inline silent `<audio>` + Web Audio `createMediaElementSource` unlocks output. */
+function primeHtml5AudioFromGesture(): HTMLAudioElement | null {
+  if (html5UnlockEl) return html5UnlockEl;
+  try {
+    const el = new Audio();
+    el.setAttribute("playsinline", "true");
+    el.setAttribute("webkit-playsinline", "true");
+    el.preload = "auto";
+    el.loop = true;
+    el.volume = 0.0001;
+    el.src = getOrCreateSilentWavUrl();
+    html5UnlockEl = el;
+    void el.play().catch(() => {});
+    return el;
+  } catch {
+    return null;
+  }
+}
+
 function layoutSeedFromUrl(): number {
   const q = new URLSearchParams(window.location.search).get("seed");
   if (q === null || q === "") return LEVEL_LAYOUT_SEED;
@@ -443,39 +575,51 @@ async function bootstrap(): Promise<void> {
   const player = new PlayerController(camera, canvas);
   const ambience = new BackroomsAmbience();
 
-  let html5AudioPrimed = false;
-  /** iOS often requires unlocking the HTML media pipeline before Web Audio will output. */
-  function primeHtml5AudioFromGesture(): void {
-    if (html5AudioPrimed) return;
-    html5AudioPrimed = true;
-    try {
-      const el = new Audio();
-      el.setAttribute("playsinline", "true");
-      el.preload = "auto";
-      el.src =
-        "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-      const p = el.play();
-      if (p !== undefined) {
-        void p
-          .then(() => {
-            el.remove();
-          })
-          .catch(() => {
-            /* autoplay policy — Web Audio path may still work */
-          });
-      }
-    } catch {
-      /* ignore */
+  function onEngageGameAudio(opts?: { bypassAudioOverlay?: boolean }): void {
+    if (
+      touchInputForGame() &&
+      !audioStartOverlayDismissed &&
+      !opts?.bypassAudioOverlay
+    ) {
+      return;
     }
-  }
-
-  function onEngageGameAudio(): void {
-    primeHtml5AudioFromGesture();
+    ambience.setIosUnlockMedia(primeHtml5AudioFromGesture());
     ambience.start();
     ambience.ensureContextRunning();
     ambience.prepareLevel1Horror(horrorAudio);
     void horrorAudio.ensureBuffersLoaded();
   }
+
+  function dismissAudioStartOverlay(): void {
+    if (audioStartOverlayDismissed || !audioStartOverlayEl) return;
+    audioStartOverlayDismissed = true;
+    blockGlobalAudioUnlock = false;
+    audioStartOverlayEl.classList.add("hidden");
+    audioStartOverlayEl.setAttribute("aria-hidden", "true");
+    onEngageGameAudio({ bypassAudioOverlay: true });
+    if (touchInputForGame() && !player.touchNavigationActive) {
+      player.setTouchNavigationActive(true);
+      refreshHudEscHint();
+      refreshSettingsDetailHint();
+    }
+  }
+
+  audioUnlockFromUi = () => onEngageGameAudio();
+
+  if (touchInputForGame()) {
+    const onOverlayPointerUp = (e: Event): void => {
+      if (audioStartOverlayDismissed) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dismissAudioStartOverlay();
+    };
+    audioStartOverlayEl?.addEventListener("touchend", onOverlayPointerUp, {
+      passive: false,
+    });
+    audioStartOverlayEl?.addEventListener("pointerup", onOverlayPointerUp);
+    audioStartBtnEl?.addEventListener("click", onOverlayPointerUp);
+  }
+
   const thoughtOverlay = new ThoughtOverlay();
 
   const hazmatReflection = createHazmatReflectionGroup();
@@ -736,11 +880,7 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  const unlockAudioFromTouch = (): void => {
-    onEngageGameAudio();
-  };
-
-  mobileSettingsBtn?.addEventListener("touchstart", unlockAudioFromTouch, {
+  mobileSettingsBtn?.addEventListener("touchstart", () => onEngageGameAudio(), {
     passive: true,
   });
   mobileSettingsBtn?.addEventListener("click", (e) => {
@@ -749,7 +889,7 @@ async function bootstrap(): Promise<void> {
     toggleSettings();
   });
 
-  mobileSprintBtn?.addEventListener("touchstart", unlockAudioFromTouch, {
+  mobileSprintBtn?.addEventListener("touchstart", () => onEngageGameAudio(), {
     passive: true,
   });
   mobileSprintBtn?.addEventListener("click", (e) => {
@@ -758,14 +898,6 @@ async function bootstrap(): Promise<void> {
     player.toggleTouchSprint();
     syncMobileSprintButton();
   });
-
-  /* Any touch on the page (capture): unlock before children; not gated on `pointer: coarse`. */
-  if (typeof window !== "undefined" && "ontouchstart" in window) {
-    window.addEventListener("touchstart", unlockAudioFromTouch, {
-      capture: true,
-      passive: true,
-    });
-  }
 
   let touchLookId: number | null = null;
   let lastTouchX = 0;
@@ -893,6 +1025,10 @@ async function bootstrap(): Promise<void> {
     (e: KeyboardEvent) => {
       if (e.code !== "Escape" || e.repeat) return;
       e.preventDefault();
+      if (audioStartOverlayVisible()) {
+        dismissAudioStartOverlay();
+        return;
+      }
       toggleSettings();
     },
     true,

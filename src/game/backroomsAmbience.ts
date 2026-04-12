@@ -9,6 +9,13 @@ import {
   DeskPhoneRingManager,
   type DeskPhoneRecord,
 } from "./deskPhoneRing";
+
+declare global {
+  interface Window {
+    /** Eager `AudioContext` from first `touchstart` before game bootstrap finishes (iOS). */
+    __brEarlyAudioCtx?: AudioContext;
+  }
+}
 import {
   MonitorStaticNoiseManager,
   type DeskStaticMonitorRecord,
@@ -101,6 +108,8 @@ export class BackroomsAmbience {
   private fanLoopSource: AudioBufferSourceNode | null = null;
   private fanWhineOsc: OscillatorNode | null = null;
   private bedSourcesPrimed = false;
+  /** Playing `<audio>` bridged into this context once (WebKit unlock pattern). */
+  private iosUnlockMedia: HTMLMediaElement | null = null;
 
   /** Extra buses (Level 1 horror) mixed before the master envelope. */
   private horrorSink: GainNode | null = null;
@@ -147,7 +156,8 @@ export class BackroomsAmbience {
     const t = this.ctx.currentTime;
     const linear = this.muted ? 0 : this.volume01 * OUTPUT_GAIN_CAP;
     this.userGain.gain.cancelScheduledValues(t);
-    this.userGain.gain.setTargetAtTime(linear, t, 0.035);
+    /* setTargetAtTime is unreliable on some iOS builds when waking from suspended. */
+    this.userGain.gain.setValueAtTime(linear, t);
   }
 
   /**
@@ -161,8 +171,20 @@ export class BackroomsAmbience {
     layer.attach(this.ctx, this.horrorSink);
   }
 
+  /**
+   * Call before `start()` on first user gesture: a playing silent `<audio>` piped through
+   * `createMediaElementSource` helps Safari / iOS Chrome unlock Web Audio output.
+   */
+  setIosUnlockMedia(el: HTMLMediaElement | null): void {
+    if (el) this.iosUnlockMedia = el;
+  }
+
   start(): void {
     const Ctor = getAudioContextCtor();
+    if (!this.ctx && window.__brEarlyAudioCtx) {
+      this.ctx = window.__brEarlyAudioCtx;
+      delete window.__brEarlyAudioCtx;
+    }
     if (!this.ctx) {
       this.ctx = new Ctor();
     }
@@ -173,9 +195,27 @@ export class BackroomsAmbience {
       this.graphBuilt = true;
     }
 
+    this.bridgeIosUnlockMediaIfNeeded(ctx);
+
     /* Must run in the same synchronous user-gesture chain as the tap (iOS Safari). */
     this.resumeFromUserGesture(ctx);
     void this.resumeAndKick(ctx);
+  }
+
+  private bridgeIosUnlockMediaIfNeeded(ctx: AudioContext): void {
+    const el = this.iosUnlockMedia;
+    if (!el) return;
+    this.iosUnlockMedia = null;
+    try {
+      const mes = ctx.createMediaElementSource(el);
+      const g = ctx.createGain();
+      /* Non-zero: some devices power-gain a literal 0 chain differently than Web Audio. */
+      g.gain.value = 0.0001;
+      mes.connect(g);
+      g.connect(ctx.destination);
+    } catch {
+      /* Already bridged or unsupported */
+    }
   }
 
   /**
@@ -245,7 +285,7 @@ export class BackroomsAmbience {
     this.envelopeGain.gain.cancelScheduledValues(t);
     const ev = Math.max(0.0001, this.envelopeGain.gain.value);
     this.envelopeGain.gain.setValueAtTime(ev, t);
-    this.envelopeGain.gain.linearRampToValueAtTime(1, t + 1.15);
+    this.envelopeGain.gain.linearRampToValueAtTime(1, t + 0.45);
     this.applyUserOutput();
 
     this.beginModulation(ctx);

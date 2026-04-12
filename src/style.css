@@ -279,6 +279,69 @@ body {
   color: rgba(170, 150, 120, 0.65);
 }
 
+/* iPhone / iPad: dedicated gesture before Web Audio (blocks stray canvas taps). */
+.audio-start-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(6, 5, 4, 0.88);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.audio-start-overlay.hidden {
+  display: none;
+  pointer-events: none;
+}
+
+.audio-start-overlay__panel {
+  max-width: 20rem;
+  padding: 1.5rem 1.65rem;
+  border-radius: 12px;
+  text-align: center;
+  background: linear-gradient(165deg, #2a261f 0%, #161410 100%);
+  border: 1px solid rgba(200, 180, 140, 0.28);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+}
+
+.audio-start-overlay__title {
+  margin: 0 0 0.65rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(248, 235, 210, 0.96);
+}
+
+.audio-start-overlay__text {
+  margin: 0 0 1.15rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: rgba(200, 185, 155, 0.88);
+}
+
+.audio-start-overlay__btn {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(200, 180, 140, 0.4);
+  background: rgba(70, 62, 48, 0.95);
+  color: rgba(252, 240, 215, 0.98);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.audio-start-overlay__btn:active {
+  transform: scale(0.98);
+}
+
 /* Touch phones / tablets: D-pad + settings (hidden on desktop) */
 .mobile-touch-ui {
   display: none;
