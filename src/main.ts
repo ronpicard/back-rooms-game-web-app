@@ -679,6 +679,14 @@ async function bootstrap(): Promise<void> {
       const release = (): void => {
         dpadState[dir] = false;
       };
+      /* touchstart: Web Audio unlock must run in the real touch stack (Pointer Events can be too late on iOS). */
+      btn.addEventListener(
+        "touchstart",
+        () => {
+          engageMobilePlay();
+        },
+        { passive: true },
+      );
       btn.addEventListener("pointerdown", (e: PointerEvent) => {
         if (e.pointerType === "mouse" && e.button !== 0) return;
         e.preventDefault();
@@ -692,18 +700,37 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  const unlockAudioOnMobileTouch = (): void => {
+    if (!isMobileTouchUi()) return;
+    onEngageGameAudio();
+  };
+
+  mobileSettingsBtn?.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+    passive: true,
+  });
   mobileSettingsBtn?.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     toggleSettings();
   });
 
+  mobileSprintBtn?.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+    passive: true,
+  });
   mobileSprintBtn?.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     player.toggleTouchSprint();
     syncMobileSprintButton();
   });
+
+  /* Any first/ongoing touch on the page: unlock audio in the capture-phase touch stack (GitHub Pages / mobile Chrome). */
+  if (isMobileTouchUi()) {
+    window.addEventListener("touchstart", unlockAudioOnMobileTouch, {
+      capture: true,
+      passive: true,
+    });
+  }
 
   let touchLookId: number | null = null;
   let lastTouchX = 0;

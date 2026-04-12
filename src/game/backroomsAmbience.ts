@@ -178,8 +178,11 @@ export class BackroomsAmbience {
    * Call from every tap (D-pad, canvas, resume) so audio unlocks and stays unlocked.
    */
   ensureContextRunning(): void {
+    if (!this.ctx) {
+      this.start();
+      return;
+    }
     const ctx = this.ctx;
-    if (!ctx) return;
     this.resumeFromUserGesture(ctx);
     void ctx.resume().then(() => {
       if (ctx !== this.ctx) return;
@@ -188,7 +191,8 @@ export class BackroomsAmbience {
   }
 
   /**
-   * Synchronous unlock: `resume()` plus a zero-gain one-sample to destination (WebKit routing).
+   * Synchronous unlock: `resume()` plus silent one-shots to `destination` and the main mix bus
+   * (iOS / Chrome mobile often need routing through the graph that actually carries ambience).
    */
   private resumeFromUserGesture(ctx: AudioContext): void {
     try {
@@ -196,17 +200,34 @@ export class BackroomsAmbience {
     } catch {
       /* ignore */
     }
-    try {
+
+    if (ctx.state === "running") {
+      this.applyUserOutput();
+      return;
+    }
+
+    const prime = (destination: AudioNode): void => {
       const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const g = ctx.createGain();
       g.gain.value = 0;
       src.connect(g);
-      g.connect(ctx.destination);
+      g.connect(destination);
       const t = ctx.currentTime;
       src.start(t);
       src.stop(t + 1 / Math.max(1, ctx.sampleRate));
+    };
+
+    try {
+      prime(ctx.destination);
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (this.userGain && this.graphBuilt) {
+        prime(this.userGain);
+      }
     } catch {
       /* ignore */
     }
@@ -228,18 +249,14 @@ export class BackroomsAmbience {
   }
 
   private async resumeAndKick(ctx: AudioContext): Promise<void> {
-    try {
-      await ctx.resume();
-    } catch {
-      /* ignore */
-    }
-    if (ctx.state !== "running") {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    for (let attempt = 0; attempt < 14 && ctx === this.ctx; attempt++) {
       try {
         await ctx.resume();
       } catch {
         /* ignore */
       }
+      if (ctx.state === "running") break;
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
     }
 
     if (ctx !== this.ctx) return;
