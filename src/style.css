@@ -290,6 +290,50 @@ body {
   color: rgba(170, 150, 120, 0.65);
 }
 
+/* After “Tap to start” on touch devices: brief centered hint, fades out over 5s. */
+.post-audio-sound-hint {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  pointer-events: none;
+}
+
+.post-audio-sound-hint.hidden {
+  display: none;
+}
+
+.post-audio-sound-hint__text {
+  margin: 0;
+  max-width: min(22rem, 88vw);
+  text-align: center;
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.45;
+  color: rgba(252, 240, 215, 0.98);
+  text-shadow:
+    0 0 28px rgba(0, 0, 0, 0.95),
+    0 2px 12px rgba(0, 0, 0, 0.88);
+  opacity: 0;
+}
+
+.post-audio-sound-hint--animate .post-audio-sound-hint__text {
+  animation: post-audio-sound-hint-fade 5s linear forwards;
+}
+
+@keyframes post-audio-sound-hint-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 /* iPhone / iPad: dedicated gesture before Web Audio (blocks stray canvas taps). */
 .audio-start-overlay {
   position: fixed;

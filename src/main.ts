@@ -87,6 +87,30 @@ function touchInputForGame(): boolean {
 
 const audioStartOverlayEl = document.querySelector<HTMLDivElement>("#audio-start-overlay");
 const audioStartBtnEl = document.querySelector<HTMLButtonElement>("#audio-start-btn");
+const postAudioSoundHintEl = document.querySelector<HTMLDivElement>("#post-audio-sound-hint");
+const postAudioSoundHintTextEl = document.querySelector<HTMLParagraphElement>(
+  ".post-audio-sound-hint__text",
+);
+
+/** Centered hint after audio-start overlay; 5s fade (touch / coarse-pointer mobile only). */
+function triggerPostAudioSoundHintAfterStartDismiss(): void {
+  if (!touchInputForGame() || !postAudioSoundHintEl || !postAudioSoundHintTextEl) return;
+  const root = postAudioSoundHintEl;
+  const textEl = postAudioSoundHintTextEl;
+  root.classList.remove("post-audio-sound-hint--animate", "hidden");
+  root.setAttribute("aria-hidden", "false");
+  void root.offsetWidth;
+  root.classList.add("post-audio-sound-hint--animate");
+  textEl.addEventListener(
+    "animationend",
+    () => {
+      root.classList.add("hidden");
+      root.classList.remove("post-audio-sound-hint--animate");
+      root.setAttribute("aria-hidden", "true");
+    },
+    { once: true },
+  );
+}
 /** While true, capture-phase touch must not call full unlock (overlay must get a dedicated tap). */
 let blockGlobalAudioUnlock = touchInputForGame();
 let audioStartOverlayDismissed = false;
@@ -608,6 +632,7 @@ async function bootstrap(): Promise<void> {
       refreshHudEscHint();
       refreshSettingsDetailHint();
     }
+    triggerPostAudioSoundHintAfterStartDismiss();
   }
 
   audioUnlockFromUi = () => onEngageGameAudio();
