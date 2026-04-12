@@ -4,6 +4,33 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Back Rooms</title>
+    <meta
+      name="description"
+      content="First-person Backrooms horror in the browser — procedural office maze, find the key, reach the exit, and survive the chase. Three.js + Web Audio."
+    />
+    <link rel="canonical" href="https://ronpicard.github.io/back-rooms-game-web-app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Back Rooms" />
+    <meta
+      property="og:description"
+      content="First-person Backrooms horror in the browser — procedural office maze, find the key, reach the exit, and survive the chase."
+    />
+    <meta property="og:url" content="https://ronpicard.github.io/back-rooms-game-web-app/" />
+    <meta
+      property="og:image"
+      content="https://ronpicard.github.io/back-rooms-game-web-app/social-preview.png"
+    />
+    <meta property="og:image:alt" content="In-game view of the Back Rooms office maze" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Back Rooms" />
+    <meta
+      name="twitter:description"
+      content="First-person Backrooms horror in the browser — find the key, reach the exit, survive the chase."
+    />
+    <meta
+      name="twitter:image"
+      content="https://ronpicard.github.io/back-rooms-game-web-app/social-preview.png"
+    />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -72,6 +99,25 @@
       </div>
     </div>
     <canvas id="c"></canvas>
+    <div id="mobile-touch-ui" class="mobile-touch-ui" aria-hidden="true">
+      <div class="mobile-dpad" role="group" aria-label="Move">
+        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--up" data-dpad="up" aria-label="Forward">
+          ▲
+        </button>
+        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--left" data-dpad="left" aria-label="Strafe left">
+          ◀
+        </button>
+        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--down" data-dpad="down" aria-label="Back">
+          ▼
+        </button>
+        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--right" data-dpad="right" aria-label="Strafe right">
+          ▶
+        </button>
+      </div>
+      <button type="button" id="mobile-settings-btn" class="mobile-settings-btn" aria-label="Settings">
+        ⚙
+      </button>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

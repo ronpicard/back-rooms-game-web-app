@@ -60,6 +60,20 @@ const objectivesTextEl =
   document.querySelector<HTMLParagraphElement>("#objectives-text")!;
 const endWinEl = document.querySelector<HTMLDivElement>("#end-win")!;
 const endLoseEl = document.querySelector<HTMLDivElement>("#end-lose")!;
+const mobileTouchUiEl = document.querySelector<HTMLDivElement>("#mobile-touch-ui");
+const mobileSettingsBtn = document.querySelector<HTMLButtonElement>("#mobile-settings-btn");
+
+const mqCoarseTouch = window.matchMedia("(hover: none) and (pointer: coarse)");
+function isMobileTouchUi(): boolean {
+  return mqCoarseTouch.matches;
+}
+function syncMobileTouchHtmlClass(): void {
+  const on = mqCoarseTouch.matches;
+  document.documentElement.classList.toggle("mobile-coarse-touch", on);
+  if (mobileTouchUiEl) mobileTouchUiEl.setAttribute("aria-hidden", on ? "false" : "true");
+}
+mqCoarseTouch.addEventListener("change", syncMobileTouchHtmlClass);
+syncMobileTouchHtmlClass();
 
 function layoutSeedFromUrl(): number {
   const q = new URLSearchParams(window.location.search).get("seed");
@@ -419,6 +433,11 @@ async function bootstrap(): Promise<void> {
 
   const player = new PlayerController(camera, canvas);
   const ambience = new BackroomsAmbience();
+  function onEngageGameAudio(): void {
+    ambience.start();
+    ambience.prepareLevel1Horror(horrorAudio);
+    void horrorAudio.ensureBuffersLoaded();
+  }
   const thoughtOverlay = new ThoughtOverlay();
 
   const hazmatReflection = createHazmatReflectionGroup();
@@ -470,6 +489,7 @@ async function bootstrap(): Promise<void> {
 
   function showWin(): void {
     gameEnded = "win";
+    player.setTouchNavigationActive(false);
     player.controls.unlock();
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
@@ -482,6 +502,7 @@ async function bootstrap(): Promise<void> {
 
   function showLose(): void {
     gameEnded = "lose";
+    player.setTouchNavigationActive(false);
     player.controls.unlock();
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
@@ -496,29 +517,48 @@ async function bootstrap(): Promise<void> {
 
   function refreshHudEscHint(): void {
     if (settingsOpen) {
-      hudEscHintEl.textContent = "Esc or Resume closes settings";
+      hudEscHintEl.textContent = isMobileTouchUi()
+        ? "Resume or Esc closes settings"
+        : "Esc or Resume closes settings";
       return;
     }
-    if (player.controls.isLocked) {
-      hudEscHintEl.textContent = "Press Esc for settings";
+    if (player.playInputActive()) {
+      hudEscHintEl.textContent = isMobileTouchUi()
+        ? "Gear or Esc opens settings"
+        : "Press Esc for settings";
       return;
     }
-    hudEscHintEl.textContent = "Esc opens settings";
+    hudEscHintEl.textContent = isMobileTouchUi()
+      ? "Tap the view + D-pad to play · Gear opens settings"
+      : "Esc opens settings";
   }
 
   function refreshSettingsDetailHint(): void {
     if (settingsOpen) {
-      settingsDetailHintEl.textContent =
-        "Paused — adjust volume, mouse sensitivity, and mute below. Resume or Esc to close, then click the game view to continue.";
+      settingsDetailHintEl.textContent = isMobileTouchUi()
+        ? "Paused — adjust volume and sensitivity below. Resume or Esc to close."
+        : "Paused — adjust volume, mouse sensitivity, and mute below. Resume or Esc to close, then click the game view to continue.";
       return;
     }
-    if (player.controls.isLocked) {
+    if (player.playInputActive()) {
       settingsDetailHintEl.textContent =
         "5×5 rooms. Reach the far exit — it is locked until you find the key. Shift sprint · Something wakes up after you take the key.";
       return;
     }
-    settingsDetailHintEl.textContent =
-      "Click the game view to look around (pointer lock). Esc opens this menu anytime.";
+    settingsDetailHintEl.textContent = isMobileTouchUi()
+      ? "Tap and drag on the view to look · D-pad to move · Gear opens settings. Esc works if you have a keyboard."
+      : "Click the game view to look around (pointer lock). Esc opens this menu anytime.";
+  }
+
+  function engageMobilePlay(): void {
+    if (!isMobileTouchUi()) return;
+    if (settingsOpen || gameEnded !== "none") return;
+    if (!player.touchNavigationActive) {
+      player.setTouchNavigationActive(true);
+      onEngageGameAudio();
+      refreshHudEscHint();
+      refreshSettingsDetailHint();
+    }
   }
 
   function syncMuteButton(): void {
@@ -535,6 +575,7 @@ async function bootstrap(): Promise<void> {
     settingsOpen = true;
     settingsEl.classList.remove("hidden");
     settingsEl.setAttribute("aria-hidden", "false");
+    player.pauseMovementForMenu = true;
     player.controls.unlock();
     refreshHudEscHint();
     refreshSettingsDetailHint();
@@ -544,6 +585,7 @@ async function bootstrap(): Promise<void> {
     settingsOpen = false;
     settingsEl.classList.add("hidden");
     settingsEl.setAttribute("aria-hidden", "true");
+    player.pauseMovementForMenu = false;
     refreshHudEscHint();
     refreshSettingsDetailHint();
   }
@@ -557,6 +599,8 @@ async function bootstrap(): Promise<void> {
     footstepCooldown = 0;
     monsterStepAcc = 0;
     thoughtOverlay.reset();
+    player.setTouchNavigationActive(false);
+    player.pauseMovementForMenu = false;
     player.controls.unlock();
     player.movementFrozen = false;
     player.setCutsceneLookFrozen(false);
@@ -596,23 +640,112 @@ async function bootstrap(): Promise<void> {
     exitDoorPivot.rotation.y = 0;
 
     closeSettings();
-    settingsDetailHintEl.textContent =
-      "Game restarted — click the game view to enter · Esc opens settings";
+    settingsDetailHintEl.textContent = isMobileTouchUi()
+      ? "Game restarted — tap the view or D-pad to continue · Gear or Esc opens settings"
+      : "Game restarted — click the game view to enter · Esc opens settings";
   }
+
+  type DpadDir = "up" | "down" | "left" | "right";
+  const dpadState: Record<DpadDir, boolean> = {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+  };
+
+  const dpadRoot = mobileTouchUiEl?.querySelector<HTMLElement>(".mobile-dpad");
+  if (dpadRoot) {
+    dpadRoot.querySelectorAll<HTMLButtonElement>("[data-dpad]").forEach((btn) => {
+      const dir = btn.dataset.dpad as DpadDir;
+      const release = (): void => {
+        dpadState[dir] = false;
+      };
+      btn.addEventListener("pointerdown", (e: PointerEvent) => {
+        e.preventDefault();
+        btn.setPointerCapture(e.pointerId);
+        dpadState[dir] = true;
+        engageMobilePlay();
+      });
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointercancel", release);
+      btn.addEventListener("lostpointercapture", release);
+    });
+  }
+
+  mobileSettingsBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleSettings();
+  });
+
+  let touchLookId: number | null = null;
+  let lastTouchX = 0;
+  let lastTouchY = 0;
+
+  canvas.addEventListener(
+    "touchstart",
+    (e) => {
+      if (!isMobileTouchUi() || settingsOpen || gameEnded !== "none") return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      engageMobilePlay();
+      touchLookId = t.identifier;
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+    },
+    { passive: true },
+  );
+
+  canvas.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!isMobileTouchUi() || touchLookId === null) return;
+      const t = Array.from(e.changedTouches).find((x) => x.identifier === touchLookId);
+      if (!t) return;
+      e.preventDefault();
+      const dx = t.clientX - lastTouchX;
+      const dy = t.clientY - lastTouchY;
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+      player.applyTouchLookDelta(dx, dy);
+    },
+    { passive: false },
+  );
+
+  canvas.addEventListener(
+    "touchend",
+    (e) => {
+      if (touchLookId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i]!.identifier === touchLookId) {
+          touchLookId = null;
+          break;
+        }
+      }
+    },
+    { passive: true },
+  );
+
+  canvas.addEventListener(
+    "touchcancel",
+    () => {
+      touchLookId = null;
+    },
+    { passive: true },
+  );
 
   canvas.addEventListener("click", () => {
     if (settingsOpen) return;
     if (gameEnded !== "none") return;
+    if (isMobileTouchUi()) return;
     if (!player.controls.isLocked) player.controls.lock();
   });
 
   player.controls.addEventListener("lock", () => {
     if (settingsOpen) return;
+    onEngageGameAudio();
     refreshHudEscHint();
     refreshSettingsDetailHint();
-    ambience.start();
-    ambience.prepareLevel1Horror(horrorAudio);
-    void horrorAudio.ensureBuffersLoaded();
   });
   player.controls.addEventListener("unlock", () => {
     if (settingsOpen) return;
@@ -777,6 +910,18 @@ async function bootstrap(): Promise<void> {
       exitDoorExtra.length === 0 ? chunkSolids : [...chunkSolids, ...exitDoorExtra];
 
     if (gameEnded === "none") {
+      if (isMobileTouchUi()) {
+        let vf = 0;
+        let vs = 0;
+        if (dpadState.up) vf += 1;
+        if (dpadState.down) vf -= 1;
+        if (dpadState.right) vs += 1;
+        if (dpadState.left) vs -= 1;
+        player.setVirtualMoveAxes(vf, vs);
+      } else {
+        player.setVirtualMoveAxes(0, 0);
+      }
+
       const { moveDist, sprint } = player.update(dt, () => solids);
 
       const atLockedExitDoor = isPlayerAtLockedExitDoor(
@@ -785,7 +930,7 @@ async function bootstrap(): Promise<void> {
         camera.position.z,
       );
       if (
-        player.controls.isLocked &&
+        player.playInputActive() &&
         !hasKey &&
         atLockedExitDoor &&
         !wasAtLockedExitDoor
@@ -795,7 +940,7 @@ async function bootstrap(): Promise<void> {
       wasAtLockedExitDoor = atLockedExitDoor;
 
       if (
-        player.controls.isLocked &&
+        player.playInputActive() &&
         !exitDoorLockedDiscovered &&
         !hasKey &&
         atLockedExitDoor
@@ -928,7 +1073,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const moving = moveDist > 0.004;
-      if (moving && player.controls.isLocked) {
+      if (moving && player.playInputActive()) {
         footstepCooldown -= dt;
         if (footstepCooldown <= 0) {
           ambience.playFootstep(sprint);
@@ -971,7 +1116,7 @@ async function bootstrap(): Promise<void> {
       world.getDeskPhoneRecords(),
       timeSec,
       thoughtLineEl,
-      player.controls.isLocked && gameEnded === "none",
+      player.playInputActive() && gameEnded === "none",
     );
 
     renderer.render(scene, camera);

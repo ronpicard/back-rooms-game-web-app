@@ -12,6 +12,9 @@ const MOUSE_SENS_PCT_MAX = 300;
 
 export type PlayerMoveSample = { moveDist: number; sprint: boolean };
 
+const _PI_2 = Math.PI / 2;
+const _touchEuler = new THREE.Euler(0, 0, 0, "YXZ");
+
 export class PlayerController {
   readonly controls: PointerLockControls;
   private readonly keys = new Set<string>();
@@ -23,6 +26,14 @@ export class PlayerController {
   movementFrozen = false;
   /** If set, slerp camera yaw toward this angle (radians, Y rotation). */
   forcedYaw: number | null = null;
+  /**
+   * Mobile: pointer lock is often unavailable — when true, movement + touch look work without lock.
+   */
+  touchNavigationActive = false;
+  /** While settings menu is open, ignore movement (mobile may still be “engaged”). */
+  pauseMovementForMenu = false;
+  private virtualFwd = 0;
+  private virtualStrafe = 0;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -60,12 +71,48 @@ export class PlayerController {
       (DEFAULT_MOUSE_SENSITIVITY * this.sensitivityPct) / 100;
   }
 
+  setTouchNavigationActive(on: boolean): void {
+    this.touchNavigationActive = on;
+  }
+
+  /** Per-frame D-pad axes in [-1, 1] (forward positive = KeyW). */
+  setVirtualMoveAxes(fwd: number, strafe: number): void {
+    this.virtualFwd = Math.max(-1, Math.min(1, fwd));
+    this.virtualStrafe = Math.max(-1, Math.min(1, strafe));
+  }
+
+  /**
+   * Pixel deltas from touch drag; same convention as PointerLockControls (scaled by pointerSpeed).
+   * `touchScale` boosts feel on phones vs mouse movement units.
+   */
+  applyTouchLookDelta(dx: number, dy: number, touchScale = 2.35): void {
+    const canLook =
+      (this.controls.isLocked || this.touchNavigationActive) &&
+      !this.cutsceneLookFrozen;
+    if (!canLook) return;
+    const cam = this.controls.object;
+    _touchEuler.setFromQuaternion(cam.quaternion);
+    const s = 0.002 * this.controls.pointerSpeed * touchScale;
+    _touchEuler.y -= dx * s;
+    _touchEuler.x -= dy * s;
+    _touchEuler.x = Math.max(
+      _PI_2 - this.controls.maxPolarAngle,
+      Math.min(_PI_2 - this.controls.minPolarAngle, _touchEuler.x),
+    );
+    cam.quaternion.setFromEuler(_touchEuler);
+  }
+
+  playInputActive(): boolean {
+    return this.controls.isLocked || this.touchNavigationActive;
+  }
+
   /**
    * Slerp camera yaw toward `forcedYaw`. Call after `forcedYaw` is set each frame
    * (e.g. monster catch); must not run at the start of `update()` before main sets it.
    */
   applyForcedYawLerp(delta: number): void {
-    if (!this.controls.isLocked || this.forcedYaw === null) return;
+    if ((!this.controls.isLocked && !this.touchNavigationActive) || this.forcedYaw === null)
+      return;
     const cam = this.controls.object;
     let dy = this.forcedYaw - cam.rotation.y;
     while (dy > Math.PI) dy -= Math.PI * 2;
@@ -77,11 +124,15 @@ export class PlayerController {
     delta: number,
     getSolidAABBs: () => readonly number[],
   ): PlayerMoveSample {
-    if (!this.controls.isLocked) {
+    if (!this.controls.isLocked && !this.touchNavigationActive) {
       return { moveDist: 0, sprint: false };
     }
 
     const cam = this.controls.object;
+
+    if (this.pauseMovementForMenu) {
+      return { moveDist: 0, sprint: false };
+    }
 
     if (this.movementFrozen) {
       return { moveDist: 0, sprint: false };
@@ -94,10 +145,12 @@ export class PlayerController {
     let fwd = 0;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) fwd += 1;
     if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) fwd -= 1;
+    fwd = Math.max(-1, Math.min(1, fwd + this.virtualFwd));
 
     let strafe = 0;
     if (this.keys.has("KeyD")) strafe += 1;
     if (this.keys.has("KeyA")) strafe -= 1;
+    strafe = Math.max(-1, Math.min(1, strafe + this.virtualStrafe));
 
     if (fwd !== 0 || strafe !== 0) {
       const len = Math.hypot(fwd, strafe);
