@@ -108,6 +108,9 @@ export class BackroomsAmbience {
   private doorLockedBuffer: AudioBuffer | null = null;
   private doorLockedLoadStarted = false;
 
+  /** After first successful ramp-up, later taps only resume (avoid resetting modulation timers). */
+  private ambienceEnvelopeKicked = false;
+
   private volume01 = DEFAULT_VOLUME_01;
   private muted = false;
 
@@ -165,17 +168,89 @@ export class BackroomsAmbience {
       this.graphBuilt = true;
     }
 
-    void ctx.resume();
+    /* Must run in the same synchronous user-gesture chain as the tap (iOS Safari). */
+    this.resumeFromUserGesture(ctx);
+    void this.resumeAndKick(ctx);
+  }
+
+  /**
+   * Mobile Safari keeps `AudioContext` suspended until `resume()` runs during a user gesture.
+   * Call from every tap (D-pad, canvas, resume) so audio unlocks and stays unlocked.
+   */
+  ensureContextRunning(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.resumeFromUserGesture(ctx);
+    void ctx.resume().then(() => {
+      if (ctx !== this.ctx) return;
+      if (ctx.state === "running") this.applyUserOutput();
+    });
+  }
+
+  /**
+   * Synchronous unlock: `resume()` plus a zero-gain one-sample to destination (WebKit routing).
+   */
+  private resumeFromUserGesture(ctx: AudioContext): void {
+    try {
+      void ctx.resume();
+    } catch {
+      /* ignore */
+    }
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(ctx.destination);
+      const t = ctx.currentTime;
+      src.start(t);
+      src.stop(t + 1 / Math.max(1, ctx.sampleRate));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private kickEnvelopeAndModulation(ctx: AudioContext): void {
+    if (ctx !== this.ctx || !this.envelopeGain) return;
+
     const t = ctx.currentTime;
-    this.envelopeGain!.gain.cancelScheduledValues(t);
-    const ev = Math.max(0.0001, this.envelopeGain!.gain.value);
-    this.envelopeGain!.gain.setValueAtTime(ev, t);
-    this.envelopeGain!.gain.linearRampToValueAtTime(1, t + 1.15);
+    this.envelopeGain.gain.cancelScheduledValues(t);
+    const ev = Math.max(0.0001, this.envelopeGain.gain.value);
+    this.envelopeGain.gain.setValueAtTime(ev, t);
+    this.envelopeGain.gain.linearRampToValueAtTime(1, t + 1.15);
     this.applyUserOutput();
 
     this.beginModulation(ctx);
     this.kickoffGlassBreakLoad(ctx);
     this.kickoffDoorLockedLoad(ctx);
+  }
+
+  private async resumeAndKick(ctx: AudioContext): Promise<void> {
+    try {
+      await ctx.resume();
+    } catch {
+      /* ignore */
+    }
+    if (ctx.state !== "running") {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      try {
+        await ctx.resume();
+      } catch {
+        /* ignore */
+      }
+    }
+
+    if (ctx !== this.ctx) return;
+    if (ctx.state !== "running") return;
+
+    if (!this.ambienceEnvelopeKicked) {
+      this.ambienceEnvelopeKicked = true;
+      this.kickEnvelopeAndModulation(ctx);
+    } else {
+      this.applyUserOutput();
+    }
   }
 
   private kickoffGlassBreakLoad(ctx: AudioContext): void {

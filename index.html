@@ -100,18 +100,19 @@
     </div>
     <canvas id="c"></canvas>
     <div id="mobile-touch-ui" class="mobile-touch-ui" aria-hidden="true">
-      <div class="mobile-dpad" role="group" aria-label="Move">
+      <div class="mobile-dpad mobile-dpad--cross" role="group" aria-label="Move">
         <button type="button" class="mobile-dpad__btn mobile-dpad__btn--up" data-dpad="up" aria-label="Forward">
           ▲
         </button>
         <button type="button" class="mobile-dpad__btn mobile-dpad__btn--left" data-dpad="left" aria-label="Strafe left">
           ◀
         </button>
-        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--down" data-dpad="down" aria-label="Back">
-          ▼
-        </button>
+        <span class="mobile-dpad__pivot" aria-hidden="true"></span>
         <button type="button" class="mobile-dpad__btn mobile-dpad__btn--right" data-dpad="right" aria-label="Strafe right">
           ▶
+        </button>
+        <button type="button" class="mobile-dpad__btn mobile-dpad__btn--down" data-dpad="down" aria-label="Back">
+          ▼
         </button>
       </div>
       <button type="button" id="mobile-settings-btn" class="mobile-settings-btn" aria-label="Settings">

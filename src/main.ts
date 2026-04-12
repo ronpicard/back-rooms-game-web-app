@@ -435,6 +435,7 @@ async function bootstrap(): Promise<void> {
   const ambience = new BackroomsAmbience();
   function onEngageGameAudio(): void {
     ambience.start();
+    ambience.ensureContextRunning();
     ambience.prepareLevel1Horror(horrorAudio);
     void horrorAudio.ensureBuffersLoaded();
   }
@@ -553,12 +554,14 @@ async function bootstrap(): Promise<void> {
   function engageMobilePlay(): void {
     if (!isMobileTouchUi()) return;
     if (settingsOpen || gameEnded !== "none") return;
-    if (!player.touchNavigationActive) {
+    const first = !player.touchNavigationActive;
+    if (first) {
       player.setTouchNavigationActive(true);
-      onEngageGameAudio();
       refreshHudEscHint();
       refreshSettingsDetailHint();
     }
+    /* Every gesture: iOS only unlocks/resumes audio from within the tap handler. */
+    onEngageGameAudio();
   }
 
   function syncMuteButton(): void {
@@ -586,6 +589,9 @@ async function bootstrap(): Promise<void> {
     settingsEl.classList.add("hidden");
     settingsEl.setAttribute("aria-hidden", "true");
     player.pauseMovementForMenu = false;
+    if (isMobileTouchUi() && player.touchNavigationActive) {
+      onEngageGameAudio();
+    }
     refreshHudEscHint();
     refreshSettingsDetailHint();
   }
@@ -661,6 +667,7 @@ async function bootstrap(): Promise<void> {
         dpadState[dir] = false;
       };
       btn.addEventListener("pointerdown", (e: PointerEvent) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
         e.preventDefault();
         btn.setPointerCapture(e.pointerId);
         dpadState[dir] = true;
@@ -686,6 +693,8 @@ async function bootstrap(): Promise<void> {
     "touchstart",
     (e) => {
       if (!isMobileTouchUi() || settingsOpen || gameEnded !== "none") return;
+      /* First finger on the canvas = look; other fingers can use the D-pad at the same time. */
+      if (touchLookId !== null) return;
       const t = e.changedTouches[0];
       if (!t) return;
       engageMobilePlay();
@@ -700,7 +709,7 @@ async function bootstrap(): Promise<void> {
     "touchmove",
     (e) => {
       if (!isMobileTouchUi() || touchLookId === null) return;
-      const t = Array.from(e.changedTouches).find((x) => x.identifier === touchLookId);
+      const t = Array.from(e.touches).find((x) => x.identifier === touchLookId);
       if (!t) return;
       e.preventDefault();
       const dx = t.clientX - lastTouchX;
@@ -715,12 +724,16 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener(
     "touchend",
     (e) => {
-      if (touchLookId === null) return;
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i]!.identifier === touchLookId) {
-          touchLookId = null;
-          break;
+      if (touchLookId !== null) {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i]!.identifier === touchLookId) {
+            touchLookId = null;
+            break;
+          }
         }
+      }
+      if (isMobileTouchUi() && !settingsOpen && gameEnded === "none") {
+        ambience.ensureContextRunning();
       }
     },
     { passive: true },
