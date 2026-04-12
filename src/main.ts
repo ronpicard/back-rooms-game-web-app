@@ -62,6 +62,7 @@ const endWinEl = document.querySelector<HTMLDivElement>("#end-win")!;
 const endLoseEl = document.querySelector<HTMLDivElement>("#end-lose")!;
 const mobileTouchUiEl = document.querySelector<HTMLDivElement>("#mobile-touch-ui");
 const mobileSettingsBtn = document.querySelector<HTMLButtonElement>("#mobile-settings-btn");
+const mobileSprintBtn = document.querySelector<HTMLButtonElement>("#mobile-sprint-btn");
 
 const mqCoarseTouch = window.matchMedia("(hover: none) and (pointer: coarse)");
 function isMobileTouchUi(): boolean {
@@ -488,9 +489,17 @@ async function bootstrap(): Promise<void> {
     endLoseEl.setAttribute("aria-hidden", "true");
   }
 
+  function syncMobileSprintButton(): void {
+    if (!mobileSprintBtn) return;
+    const on = player.touchSprintToggle;
+    mobileSprintBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+
   function showWin(): void {
     gameEnded = "win";
     player.setTouchNavigationActive(false);
+    player.setTouchSprintToggle(false);
+    syncMobileSprintButton();
     player.controls.unlock();
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
@@ -504,6 +513,8 @@ async function bootstrap(): Promise<void> {
   function showLose(): void {
     gameEnded = "lose";
     player.setTouchNavigationActive(false);
+    player.setTouchSprintToggle(false);
+    syncMobileSprintButton();
     player.controls.unlock();
     player.movementFrozen = true;
     player.setCutsceneLookFrozen(false);
@@ -606,6 +617,8 @@ async function bootstrap(): Promise<void> {
     monsterStepAcc = 0;
     thoughtOverlay.reset();
     player.setTouchNavigationActive(false);
+    player.setTouchSprintToggle(false);
+    syncMobileSprintButton();
     player.pauseMovementForMenu = false;
     player.controls.unlock();
     player.movementFrozen = false;
@@ -683,6 +696,13 @@ async function bootstrap(): Promise<void> {
     e.preventDefault();
     e.stopPropagation();
     toggleSettings();
+  });
+
+  mobileSprintBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    player.toggleTouchSprint();
+    syncMobileSprintButton();
   });
 
   let touchLookId: number | null = null;
@@ -1138,6 +1158,7 @@ async function bootstrap(): Promise<void> {
   }
 
   syncMuteButton();
+  syncMobileSprintButton();
   refreshHudEscHint();
   refreshSettingsDetailHint();
   refreshObjectivesOverlay();

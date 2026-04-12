@@ -32,6 +32,8 @@ export class PlayerController {
   touchNavigationActive = false;
   /** While settings menu is open, ignore movement (mobile may still be “engaged”). */
   pauseMovementForMenu = false;
+  /** Mobile: sticky sprint (Shift unavailable); OR’d with physical Shift keys. */
+  touchSprintToggle = false;
   private virtualFwd = 0;
   private virtualStrafe = 0;
 
@@ -73,6 +75,15 @@ export class PlayerController {
 
   setTouchNavigationActive(on: boolean): void {
     this.touchNavigationActive = on;
+  }
+
+  setTouchSprintToggle(on: boolean): void {
+    this.touchSprintToggle = on;
+  }
+
+  toggleTouchSprint(): boolean {
+    this.touchSprintToggle = !this.touchSprintToggle;
+    return this.touchSprintToggle;
   }
 
   /** Per-frame D-pad axes in [-1, 1] (forward positive = KeyW). */
@@ -139,7 +150,9 @@ export class PlayerController {
     }
 
     const sprint =
-      this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+      this.keys.has("ShiftLeft") ||
+      this.keys.has("ShiftRight") ||
+      this.touchSprintToggle;
     const speed = sprint ? 8.8 : 4.8;
 
     let fwd = 0;
