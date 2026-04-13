@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { UniformsUtils } from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import type { BackroomsMaterials } from "./materials";
 import type { ThoughtProbe } from "./thoughtOverlay";
@@ -11,6 +12,48 @@ import {
 } from "./wallHangPlacement";
 
 const WALL_T = 0.14;
+
+const reflectorShaderBase = Reflector as unknown as {
+  ReflectorShader: { uniforms: { [uniform: string]: THREE.IUniform }; vertexShader: string };
+};
+
+/** Same reflector math as Three.js, plus distance-driven silver when reflection RT is stale. */
+const wallMirrorReflectorShader = {
+  name: "WallMirrorReflectorShader",
+  uniforms: {
+    ...UniformsUtils.clone(reflectorShaderBase.ReflectorShader.uniforms),
+    uSilverMix: { value: 0 },
+  },
+  vertexShader: reflectorShaderBase.ReflectorShader.vertexShader,
+  fragmentShader: /* glsl */ `
+		uniform vec3 color;
+		uniform sampler2D tDiffuse;
+		uniform float uSilverMix;
+		varying vec4 vUv;
+
+		#include <logdepthbuf_pars_fragment>
+
+		float blendOverlay( float base, float blend ) {
+			return( base < 0.5 ? ( 2.0 * base * blend ) : ( 1.0 - 2.0 * ( 1.0 - base ) * ( 1.0 - blend ) ) );
+		}
+
+		vec3 blendOverlay( vec3 base, vec3 blend ) {
+			return vec3( blendOverlay( base.r, blend.r ), blendOverlay( base.g, blend.g ), blendOverlay( base.b, blend.b ) );
+		}
+
+		void main() {
+			#include <logdepthbuf_fragment>
+
+			vec4 base = texture2DProj( tDiffuse, vUv );
+			vec3 refl = blendOverlay( base.rgb, color );
+			vec3 silver = vec3( 0.76, 0.78, 0.82 );
+			vec3 outRgb = mix( refl, silver, clamp( uSilverMix, 0.0, 1.0 ) );
+			gl_FragColor = vec4( outRgb, 1.0 );
+
+			#include <tonemapping_fragment>
+			#include <colorspace_fragment>
+		}`,
+};
 
 function mulberry32(seed: number): () => number {
   return () => {
@@ -132,7 +175,11 @@ export function appendWallMirrors(
   const rnd = mulberry32(seed ^ 0x51a9beef);
   const inset = WALL_T + 0.024;
 
-  const count = rnd() < 0.42 ? 1 + (rnd() < 0.22 ? 1 : 0) : 0;
+  /* Most sectors get 1–2 mirrors; sometimes 3. Rarely none when wall space is tight. */
+  let count = 1;
+  if (rnd() < 0.09) count = 0;
+  else if (rnd() < 0.55) count = 2;
+  if (count === 2 && rnd() < 0.22) count = 3;
   if (count === 0) return;
 
   const frameMat = mats.pictureFrame.clone();
@@ -216,6 +263,7 @@ export function appendWallMirrors(
       textureHeight: 256,
       clipBias: 0.003,
       multisample: 0,
+      shader: wallMirrorReflectorShader,
     });
     reflector.name = `wallMirror:${shape}`;
     reflector.layers.enable(0);

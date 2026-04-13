@@ -626,22 +626,27 @@ function buildExitDoorVisuals(): THREE.Group {
 
   const doorW = LEVEL_EXIT_DOOR_WIDTH;
   const doorH = LEVEL_EXIT_DOOR_HEIGHT;
-  /** Hinge at pivot; leaf center offset so the east edge meets the jamb (no light gap). */
-  const doorCx = doorW * 0.5;
+  /** Slightly wider than collision width so post-process / perspective never shows jamb light leaks. */
+  const doorWVis = doorW + 0.028;
+  /** Hinge at pivot; leaf origin keeps the west face of the panel at the pivot X. */
+  const doorCx = doorWVis * 0.5;
   const doorCy = doorH * 0.5;
 
   const doorLeaf = new THREE.Group();
   doorLeaf.position.set(doorCx, doorCy, 0);
 
-  const main = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.1), wood);
+  const main = new THREE.Mesh(new THREE.BoxGeometry(doorWVis, doorH, 0.1), wood);
   doorLeaf.add(main);
 
-  const bevel = new THREE.Mesh(new THREE.BoxGeometry(doorW * 0.9, doorH * 0.9, 0.035), woodDeep);
+  const bevel = new THREE.Mesh(
+    new THREE.BoxGeometry(doorWVis * 0.9, doorH * 0.9, 0.035),
+    woodDeep,
+  );
   bevel.position.z = 0.045;
   doorLeaf.add(bevel);
 
   const railY = doorH * 0.24;
-  const railGeo = new THREE.BoxGeometry(doorW * 0.78, 0.16, 0.02);
+  const railGeo = new THREE.BoxGeometry(doorWVis * 0.78, 0.16, 0.02);
   const railTop = new THREE.Mesh(railGeo, woodDeep);
   railTop.position.set(0, railY, 0.058);
   doorLeaf.add(railTop);
@@ -653,7 +658,7 @@ function buildExitDoorVisuals(): THREE.Group {
     new THREE.BoxGeometry(0.09, doorH * 0.36, 0.018),
     woodDeep,
   );
-  stile.position.set(doorW * 0.1, -doorH * 0.02, 0.058);
+  stile.position.set(doorWVis * 0.1, -doorH * 0.02, 0.058);
   doorLeaf.add(stile);
 
   const hingeGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.075, 10);
@@ -661,11 +666,11 @@ function buildExitDoorVisuals(): THREE.Group {
     const h = new THREE.Mesh(hingeGeo, metal);
     h.rotation.z = Math.PI / 2;
     const hy = -doorH * 0.5 + 0.42 + i * (doorH - 0.84);
-    h.position.set(-doorW * 0.5 + 0.04, hy, 0);
+    h.position.set(-doorWVis * 0.5 + 0.04, hy, 0);
     doorLeaf.add(h);
   }
 
-  const knobX = doorW * 0.36;
+  const knobX = doorWVis * 0.36;
   const knobStem = new THREE.Mesh(
     new THREE.CylinderGeometry(0.028, 0.034, 0.065, 10),
     metal,
@@ -731,6 +736,36 @@ async function bootstrap(): Promise<void> {
   applyDebugKeyDoorXRay(exitDoorPivot, resolveDebugKeyDoorXRayEnabled());
   const EXIT_DOOR_OPEN_YAW = Math.PI * 0.52;
   let exitDoorOpen01 = 0;
+
+  const exitCxWorld = LEVEL_EXIT_CX * CHUNK_SIZE + CHUNK_SIZE * 0.5;
+  const exitSouthOuterZ = (LEVEL_EXIT_CZ + 1) * CHUNK_SIZE;
+  const exitPointLight = new THREE.PointLight(0xfff8f0, 0, 36, 2);
+  exitPointLight.position.set(exitCxWorld, 2.2, exitSouthOuterZ + 0.62);
+  scene.add(exitPointLight);
+
+  const exitGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfffef9,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  exitGlowMat.toneMapped = false;
+  const exitGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(
+      LEVEL_EXIT_DOOR_WIDTH + 0.75,
+      LEVEL_EXIT_DOOR_HEIGHT + 0.55,
+    ),
+    exitGlowMat,
+  );
+  exitGlow.position.set(
+    exitCxWorld,
+    LEVEL_EXIT_DOOR_HEIGHT * 0.5 + 0.1,
+    exitSouthOuterZ + 0.12,
+  );
+  exitGlow.rotation.y = Math.PI;
+  exitGlow.renderOrder = 3;
+  scene.add(exitGlow);
 
   const spawnVec = new THREE.Vector3();
   Level1World.spawnPosition(spawnVec);
@@ -833,6 +868,14 @@ async function bootstrap(): Promise<void> {
   let gameEnded: "none" | "win" | "lose" = "none";
   let catchTurnTimer = 0;
   let monsterDistantCueAcc = 0;
+
+  function syncExitBeaconForOpenDoor(): void {
+    const t = hasKey ? exitDoorOpen01 : 0;
+    const e = t * t;
+    exitPointLight.intensity = e * 8.2;
+    exitGlowMat.opacity = e * 0.92;
+    exitGlow.visible = e > 0.02;
+  }
 
   const defaultVolPct = Math.round(DEFAULT_VOLUME_01 * 100);
   volSlider.value = String(defaultVolPct);
@@ -1044,6 +1087,7 @@ async function bootstrap(): Promise<void> {
 
     exitDoorOpen01 = 0;
     exitDoorPivot.rotation.y = 0;
+    syncExitBeaconForOpenDoor();
 
     closeSettings();
     settingsDetailHintEl.textContent = isMobileTouchUi()
@@ -1328,6 +1372,7 @@ async function bootstrap(): Promise<void> {
         false,
       );
       liminalWarpPass.uniforms.uTime.value = timeSec;
+      syncExitBeaconForOpenDoor();
       screenComposer.render();
       incrementMirrorRenderGen();
       requestAnimationFrame(tick);
@@ -1569,6 +1614,7 @@ async function bootstrap(): Promise<void> {
     );
 
     liminalWarpPass.uniforms.uTime.value = timeSec;
+    syncExitBeaconForOpenDoor();
     screenComposer.render();
     incrementMirrorRenderGen();
     requestAnimationFrame(tick);

@@ -218,7 +218,8 @@ export function level1ExitDoorPivotPosition(out: THREE.Vector3): void {
   const ox = LEVEL_EXIT_CX * S;
   const oz = LEVEL_EXIT_CZ * S;
   const southZ = oz + S;
-  out.set(ox + mid - W * 0.5 + 0.05, 0, southZ - 0.16);
+  /* Flush with narrow opening (mid ± W/2); any +X inset here left a visible slit on the jamb side. */
+  out.set(ox + mid - W * 0.5, 0, southZ - 0.16);
 }
 
 export class Level1World {

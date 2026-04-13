@@ -836,7 +836,7 @@ export function appendChunkFurniture(
   }
 
   // --- Wall photos (no collision; flush on inner wall plane) ---
-  const numPhotos = 2 + Math.floor(rnd() * 5);
+  const numPhotos = 4 + Math.floor(rnd() * 5);
   const frameMat = mats.pictureFrame.clone();
   pushDisposeMaterial(group, frameMat);
   const inset = WALL_T + 0.022;
