@@ -322,7 +322,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = false;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color("#d2c9a8");
+const sceneBackgroundColor = new THREE.Color("#d2c9a8");
+scene.background = sceneBackgroundColor;
 scene.fog = new THREE.FogExp2(0xddd2b8, 0.036);
 
 const camera = new THREE.PerspectiveCamera(
@@ -346,8 +347,70 @@ function syncLiminalWarpAmp(): void {
 mqLiminalReduceMotion.addEventListener("change", syncLiminalWarpAmp);
 syncLiminalWarpAmp();
 
-scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.52));
-scene.add(new THREE.AmbientLight(0xfff0dc, 0.38));
+const levelHemiLight = new THREE.HemisphereLight(0xfff4e6, 0x3a3020, 0.52);
+scene.add(levelHemiLight);
+const levelAmbLight = new THREE.AmbientLight(0xfff0dc, 0.38);
+scene.add(levelAmbLight);
+
+/** Lerp targets for post–key global blackout (red, underlit look). */
+const LEVEL_ATMOSPHERE = {
+  bgN: new THREE.Color("#d2c9a8"),
+  bgB: new THREE.Color("#0a0202"),
+  fogN: new THREE.Color(0xddd2b8),
+  fogB: new THREE.Color(0x481212),
+  fogDenN: 0.036,
+  fogDenB: 0.055,
+  hemiSkyN: new THREE.Color(0xfff4e6),
+  hemiSkyB: new THREE.Color(0xff6565),
+  hemiGndN: new THREE.Color(0x3a3020),
+  hemiGndB: new THREE.Color(0x080101),
+  hemiIntN: 0.52,
+  hemiIntB: 0.33,
+  ambN: new THREE.Color(0xfff0dc),
+  ambB: new THREE.Color(0xff4a4a),
+  ambIntN: 0.38,
+  ambIntB: 0.11,
+};
+
+let blackoutAtmosphereMix = 0;
+
+function snapLevelAtmosphereNormal(): void {
+  blackoutAtmosphereMix = 0;
+  sceneBackgroundColor.copy(LEVEL_ATMOSPHERE.bgN);
+  const fog = scene.fog as THREE.FogExp2;
+  fog.color.copy(LEVEL_ATMOSPHERE.fogN);
+  fog.density = LEVEL_ATMOSPHERE.fogDenN;
+  levelHemiLight.color.copy(LEVEL_ATMOSPHERE.hemiSkyN);
+  levelHemiLight.groundColor.copy(LEVEL_ATMOSPHERE.hemiGndN);
+  levelHemiLight.intensity = LEVEL_ATMOSPHERE.hemiIntN;
+  levelAmbLight.color.copy(LEVEL_ATMOSPHERE.ambN);
+  levelAmbLight.intensity = LEVEL_ATMOSPHERE.ambIntN;
+}
+
+function updateLevelBlackoutAtmosphere(dt: number, blackout: boolean): void {
+  const target = blackout ? 1 : 0;
+  blackoutAtmosphereMix += (target - blackoutAtmosphereMix) * Math.min(1, dt * 2.6);
+  const t = blackoutAtmosphereMix;
+  sceneBackgroundColor.copy(LEVEL_ATMOSPHERE.bgN).lerp(LEVEL_ATMOSPHERE.bgB, t);
+  const fog = scene.fog as THREE.FogExp2;
+  fog.color.copy(LEVEL_ATMOSPHERE.fogN).lerp(LEVEL_ATMOSPHERE.fogB, t);
+  fog.density = THREE.MathUtils.lerp(LEVEL_ATMOSPHERE.fogDenN, LEVEL_ATMOSPHERE.fogDenB, t);
+  levelHemiLight.color.copy(LEVEL_ATMOSPHERE.hemiSkyN).lerp(LEVEL_ATMOSPHERE.hemiSkyB, t);
+  levelHemiLight.groundColor
+    .copy(LEVEL_ATMOSPHERE.hemiGndN)
+    .lerp(LEVEL_ATMOSPHERE.hemiGndB, t);
+  levelHemiLight.intensity = THREE.MathUtils.lerp(
+    LEVEL_ATMOSPHERE.hemiIntN,
+    LEVEL_ATMOSPHERE.hemiIntB,
+    t,
+  );
+  levelAmbLight.color.copy(LEVEL_ATMOSPHERE.ambN).lerp(LEVEL_ATMOSPHERE.ambB, t);
+  levelAmbLight.intensity = THREE.MathUtils.lerp(
+    LEVEL_ATMOSPHERE.ambIntN,
+    LEVEL_ATMOSPHERE.ambIntB,
+    t,
+  );
+}
 
 function makeKeyMesh(): THREE.Object3D {
   const g = new THREE.Group();
@@ -957,6 +1020,7 @@ async function bootstrap(): Promise<void> {
     firstRoomRoarFlickerEndTime = 0;
     prevRoarCeilingFlicker = false;
     postKeyGlobalBlackout = false;
+    snapLevelAtmosphereNormal();
     catchTurnTimer = 0;
     monsterDistantCueAcc = 0;
     horrorAudio.setChaseMusic(false);
@@ -1237,9 +1301,10 @@ async function bootstrap(): Promise<void> {
     const timeSec = performance.now() * 0.001;
 
     if (settingsOpen) {
-      clock.getDelta();
+      const menuDt = Math.min(clock.getDelta(), 0.05);
       world.syncFrameDerivedCaches();
       world.updateCeilingAnimations(timeSec, false, null, null, postKeyGlobalBlackout);
+      updateLevelBlackoutAtmosphere(menuDt, postKeyGlobalBlackout);
       ambience.updateDeskPhones(world.getDeskPhoneRecords(), camera);
       ambience.updateDeskStaticMonitors(
         world.getDeskStaticMonitorRecords(),
@@ -1289,6 +1354,7 @@ async function bootstrap(): Promise<void> {
       gameEnded === "none" && monster ? monster.z : null,
       postKeyGlobalBlackout,
     );
+    updateLevelBlackoutAtmosphere(dt, postKeyGlobalBlackout);
 
     const chunkSolids = world.getCollisionAABBs();
     const exitInfill = level1ExitSouthInfillCollisionAABBs();

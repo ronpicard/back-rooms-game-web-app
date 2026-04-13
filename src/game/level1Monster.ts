@@ -32,15 +32,17 @@ let cachedEyeGlowTexture: THREE.CanvasTexture | null = null;
 function getEyeGlowParticleTexture(): THREE.CanvasTexture {
   if (cachedEyeGlowTexture) return cachedEyeGlowTexture;
   const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 64;
+  c.width = 96;
+  c.height = 96;
   const ctx = c.getContext("2d")!;
-  const grd = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+  const grd = ctx.createRadialGradient(48, 48, 0, 48, 48, 46);
   grd.addColorStop(0, "rgba(255,255,255,1)");
-  grd.addColorStop(0.2, "rgba(255,200,120,0.65)");
-  grd.addColorStop(1, "rgba(255,60,20,0)");
+  grd.addColorStop(0.12, "rgba(255,245,220,0.95)");
+  grd.addColorStop(0.35, "rgba(255,160,80,0.75)");
+  grd.addColorStop(0.65, "rgba(255,80,30,0.35)");
+  grd.addColorStop(1, "rgba(255,40,10,0)");
   ctx.fillStyle = grd;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillRect(0, 0, 96, 96);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   cachedEyeGlowTexture = t;
@@ -588,7 +590,6 @@ export class Level1Monster {
   private eyeParticlePoints: THREE.Points | null = null;
   private eyeParticlePos!: Float32Array;
   private eyeParticleMat: THREE.PointsMaterial | null = null;
-  private eyeEmitPhase = 0;
   /** Lazy: `undefined` = not resolved, `null` = no rig bones (use bbox fallback). */
   private headLikeBoneCache: THREE.Bone | null | undefined = undefined;
   private readonly eyeWorldScratch = new THREE.Vector3();
@@ -795,11 +796,12 @@ export class Level1Monster {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     const mat = new THREE.PointsMaterial({
       map: getEyeGlowParticleTexture(),
-      color: new THREE.Color(0xffaa66),
-      size: 0.16,
+      color: new THREE.Color(0xff5538),
+      size: 0.36,
       transparent: true,
-      opacity: 0.92,
-      alphaTest: 0.02,
+      opacity: 1,
+      alphaTest: 0,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -807,14 +809,14 @@ export class Level1Monster {
     const pts = new THREE.Points(geo, mat);
     pts.name = "monster-eye-ember";
     pts.frustumCulled = false;
-    pts.renderOrder = 4;
+    pts.renderOrder = 999;
     this.mesh.add(pts);
     this.eyeParticlePoints = pts;
     this.eyeParticlePos = pos;
     this.eyeParticleMat = mat;
   }
 
-  private tickEyeParticle(dt: number): void {
+  private tickEyeParticle(_dt: number): void {
     const pts = this.eyeParticlePoints;
     const mat = this.eyeParticleMat;
     if (!pts || !mat) return;
@@ -831,9 +833,7 @@ export class Level1Monster {
     const h = Math.max(1e-4, box.max.y - box.min.y);
     const fx = Math.sin(this.facingYaw);
     const fz = Math.cos(this.facingYaw);
-    const forward = 0.11;
-    this.eyeEmitPhase += dt * 4.6;
-    const puff = 0.035 + 0.065 * (0.5 + 0.5 * Math.sin(this.eyeEmitPhase));
+    const eyeForward = 0.16;
 
     let wx: number;
     let wy: number;
@@ -861,19 +861,14 @@ export class Level1Monster {
       wy = box.min.y + h * 0.945;
     }
 
-    this.eyeWorldScratch.set(
-      wx + fx * (forward + puff),
-      wy + 0.012 * Math.sin(this.eyeEmitPhase * 1.4),
-      wz + fz * (forward + puff),
-    );
+    this.eyeWorldScratch.set(wx + fx * eyeForward, wy, wz + fz * eyeForward);
     this.mesh.worldToLocal(this.eyeLocalScratch.copy(this.eyeWorldScratch));
     this.eyeParticlePos[0] = this.eyeLocalScratch.x;
     this.eyeParticlePos[1] = this.eyeLocalScratch.y;
     this.eyeParticlePos[2] = this.eyeLocalScratch.z;
     pts.geometry.attributes.position.needsUpdate = true;
-    const flicker = 0.72 + 0.28 * Math.sin(this.eyeEmitPhase * 1.7);
-    mat.opacity = 0.78 * flicker;
-    mat.size = 0.13 + 0.05 * flicker;
+    mat.opacity = 1;
+    mat.size = 0.36;
   }
 
   private tickMonsterVisual(dt: number, prevX: number, prevZ: number): void {
