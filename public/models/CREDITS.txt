@@ -1,0 +1,3 @@
+UserMonster.glb
+- User-supplied character (copied from ~/Downloads/monsterglb/source/monster.glb). Verify you have rights to distribute this file in your project.
+- Animations in the bundled file include Walk, BehindMonitor, Grab, Scream, etc.; gameplay uses Walk for locomotion (and BehindMonitor-style clips for idle when present).

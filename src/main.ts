@@ -36,8 +36,10 @@ import {
   MONSTER_HALF_XZ,
   applyDebugKeyDoorXRay,
   applyDebugMonsterXRay,
+  loadLevel1MonsterGltfTemplate,
   resolveDebugKeyDoorXRayEnabled,
   resolveDebugMonsterXRayEnabled,
+  type Level1MonsterGltfTemplate,
 } from "./game/level1Monster";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#c")!;
@@ -313,6 +315,7 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: "high-performance",
   stencil: false,
   depth: true,
+  logarithmicDepthBuffer: true,
 });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -325,7 +328,7 @@ scene.fog = new THREE.FogExp2(0xddd2b8, 0.036);
 const camera = new THREE.PerspectiveCamera(
   72,
   window.innerWidth / window.innerHeight,
-  0.08,
+  0.035,
   85,
 );
 camera.layers.disable(1);
@@ -634,6 +637,12 @@ async function bootstrap(): Promise<void> {
 
   const mats = createBackroomsMaterials(wallArtTextures);
   loadBundledMonitorStaticTexture(mats.deskMonitorStaticScreen);
+  let monsterGltfTemplate: Level1MonsterGltfTemplate | null = null;
+  try {
+    monsterGltfTemplate = await loadLevel1MonsterGltfTemplate();
+  } catch (err) {
+    console.warn("Monster GLTF failed to load; using procedural mesh.", err);
+  }
   const layoutSeed = layoutSeedFromUrl();
   const derived = deriveLevel1Params(layoutSeed);
 
@@ -1353,7 +1362,7 @@ async function bootstrap(): Promise<void> {
           }, 3800);
           let spawn = pickMonsterSpawnXZ(chunkSolids);
           spawn = refineMonsterSpawnIfOverlapping(spawn.x, spawn.z, chunkSolids);
-          monster = new Level1Monster(layoutSeed, spawn.x, spawn.z);
+          monster = new Level1Monster(layoutSeed, spawn.x, spawn.z, monsterGltfTemplate);
           monster.mesh.position.set(monster.x, 0, monster.z);
           monster.onDeaggro = () => horrorAudio.setChaseMusic(false);
           monsterDistantCueAcc = 0;
