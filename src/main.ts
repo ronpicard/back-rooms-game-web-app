@@ -30,6 +30,7 @@ import {
   level1ExitSouthInfillCollisionAABBs,
   level1ExitDoorPivotPosition,
 } from "./game/Level1World";
+import { parseUnsignedIntQueryParam } from "./game/urlQuery";
 import { Level1HorrorAudio } from "./game/level1Audio";
 import {
   Level1Monster,
@@ -299,11 +300,11 @@ function primeHtml5AudioFromGesture(): HTMLAudioElement | null {
 }
 
 function layoutSeedFromUrl(): number {
-  const q = new URLSearchParams(window.location.search).get("seed");
-  if (q === null || q === "") return LEVEL_LAYOUT_SEED;
-  const n = Number.parseInt(q, 10);
-  if (Number.isFinite(n)) return n >>> 0;
-  return LEVEL_LAYOUT_SEED;
+  return parseUnsignedIntQueryParam(
+    window.location.search,
+    "seed",
+    LEVEL_LAYOUT_SEED,
+  );
 }
 
 /** Internal framebuffer scale (1 = match CSS viewport size; DPR applied separately). */

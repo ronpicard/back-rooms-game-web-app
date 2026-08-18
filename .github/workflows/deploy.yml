@@ -26,9 +26,10 @@ jobs:
           node-version: "20"
           cache: npm
 
-      - name: Install and build
+      - name: Install, test, and build
         run: |
           npm ci
+          npm test
           npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/

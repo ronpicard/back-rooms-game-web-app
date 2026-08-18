@@ -14,6 +14,7 @@ import {
   LEVEL_EXIT_CZ,
   LEVEL_GRID_SIZE,
 } from "./Level1World";
+import { parseBooleanQueryParam } from "./urlQuery";
 
 /** Collision radius in XZ; sized for corridors and door gaps (see `DOOR_WIDTH` in chunkBuilder). */
 export const MONSTER_HALF_XZ = 0.48;
@@ -512,10 +513,7 @@ export const DEBUG_MONSTER_XRAY_THROUGH_WALLS = false;
 
 export function debugMonsterXRayQueryOverride(): boolean | null {
   if (typeof window === "undefined") return null;
-  const q = new URLSearchParams(window.location.search).get("xray");
-  if (q === "1" || q === "true") return true;
-  if (q === "0" || q === "false") return false;
-  return null;
+  return parseBooleanQueryParam(window.location.search, "xray");
 }
 
 export function resolveDebugMonsterXRayEnabled(): boolean {
@@ -560,10 +558,7 @@ export const DEBUG_KEY_DOOR_XRAY_THROUGH_WALLS = false;
 
 export function debugKeyDoorXRayQueryOverride(): boolean | null {
   if (typeof window === "undefined") return null;
-  const q = new URLSearchParams(window.location.search).get("keydoorxray");
-  if (q === "1" || q === "true") return true;
-  if (q === "0" || q === "false") return false;
-  return null;
+  return parseBooleanQueryParam(window.location.search, "keydoorxray");
 }
 
 export function resolveDebugKeyDoorXRayEnabled(): boolean {
