@@ -1,5 +1,6 @@
 /**
- * Full-screen UV warp after the main scene (PSX / “swimming walls” style).
+ * Full-screen UV warp after the main scene (PSX / “swimming walls” style),
+ * plus a subtle film grain and vignette for the fluorescent-horror mood.
  * Applied via EffectComposer + ShaderPass — affects the actual WebGL output.
  */
 export const LiminalWarpShader = {
@@ -40,7 +41,20 @@ export const LiminalWarpShader = {
       suv.x = clamp(suv.x, 0.001, 0.999);
       suv.y = clamp(suv.y, 0.001, 0.999);
 
-      gl_FragColor = texture2D(tDiffuse, suv);
+      vec4 col = texture2D(tDiffuse, suv);
+
+      /* Film grain — frozen (not removed) under prefers-reduced-motion (uAmp = 0). */
+      float gt = uTime * step(0.5, uAmp);
+      vec2 gseed = vUv * 917.3 + vec2(fract(gt * 0.37) * 11.0, fract(gt * 1.31) * 7.0);
+      float grain = fract(sin(dot(gseed, vec2(12.9898, 78.233))) * 43758.5453);
+      col.rgb += (grain - 0.5) * 0.03;
+
+      /* Vignette — darkened corners pull focus to the corridor ahead. */
+      vec2 vd = vUv - 0.5;
+      float vig = smoothstep(0.38, 1.0, dot(vd, vd) * 2.0);
+      col.rgb *= 1.0 - vig * 0.32;
+
+      gl_FragColor = col;
     }
   `,
 };

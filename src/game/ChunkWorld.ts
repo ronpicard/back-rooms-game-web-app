@@ -7,6 +7,7 @@ import {
   updateCeilingLightAnimations,
 } from "./chunkBuilder";
 import { updateCeilingFanAnimations } from "./ceilingFans";
+import { syncCeilingLightGlow } from "./ceilingLightGlow";
 import type { DeskPhoneRecord } from "./deskPhoneRing";
 import type { ThoughtProbe } from "./thoughtOverlay";
 
@@ -90,6 +91,7 @@ export class ChunkWorld {
   ): void {
     for (const g of this.active.values()) {
       updateCeilingLightAnimations(g, timeSec, roarFlickerAllChunks);
+      syncCeilingLightGlow(g);
       updateCeilingFanAnimations(g, timeSec);
     }
   }

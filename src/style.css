@@ -18,8 +18,10 @@ body {
   inset: 0;
   z-index: 8;
   display: flex;
-  align-items: center;
   justify-content: center;
+  /* Short viewports (small phones, landscape): panel scrolls instead of clipping Start. */
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: max(1.25rem, env(safe-area-inset-top, 0px))
     max(1.25rem, env(safe-area-inset-right, 0px))
     max(1.25rem, env(safe-area-inset-bottom, 0px))
@@ -64,7 +66,8 @@ body {
 }
 
 .title-screen__vignette {
-  position: absolute;
+  /* Fixed: the overlay scrolls on short viewports; this layer must cover the viewport. */
+  position: fixed;
   inset: 0;
   pointer-events: none;
   background: radial-gradient(
@@ -87,7 +90,8 @@ body {
 }
 
 .title-screen__scan {
-  position: absolute;
+  /* Fixed: see .title-screen__vignette. */
+  position: fixed;
   inset: 0;
   pointer-events: none;
   opacity: 0.06;
@@ -113,6 +117,8 @@ body {
 .title-screen__panel {
   position: relative;
   z-index: 1;
+  /* Auto margins center the panel when it fits and keep the top reachable when it scrolls. */
+  margin: auto;
   width: min(100%, 26rem);
   padding: 1.35rem 1.5rem 1.45rem;
   text-align: center;
@@ -215,6 +221,34 @@ body {
 
 .title-screen__bullets li:last-child {
   margin-bottom: 0;
+}
+
+/* Only show the control hints for the input mode actually in use
+ * (`mobile-coarse-touch` is kept in sync on <html> by main.ts). */
+html.mobile-coarse-touch .title-screen__bullet--desktop,
+html:not(.mobile-coarse-touch) .title-screen__bullet--mobile {
+  display: none;
+}
+
+/* Short viewports (small phones, phone landscape): tighten the panel so less scrolling is needed. */
+@media (max-height: 700px) {
+  .title-screen__panel {
+    padding: 1rem 1.15rem 1.1rem;
+  }
+
+  .title-screen__logo {
+    margin-bottom: 0.7rem;
+    font-size: clamp(1.9rem, 7vw, 2.6rem);
+  }
+
+  .title-screen__story p {
+    font-size: 0.8rem;
+    line-height: 1.42;
+  }
+
+  .title-screen__bullets {
+    margin-bottom: 1rem;
+  }
 }
 
 .title-screen__start {

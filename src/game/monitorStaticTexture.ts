@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 /** Bundled CC0 noise (see public/textures/CREDITS.txt). */
-export const MONITOR_STATIC_TEXTURE_PATH = "/textures/monitor-static-cc0.png";
+export const MONITOR_STATIC_TEXTURE_PATH = `${import.meta.env.BASE_URL}textures/monitor-static-cc0.png`;
 
 function textureToGrayscaleCanvasTexture(
   source: THREE.Texture,

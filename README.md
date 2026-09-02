@@ -28,6 +28,8 @@ npm install
 | `npm run dev`     | Dev server (default: [http://localhost:5173](http://localhost:5173))          |
 | `npm run build`   | Typecheck + production build to `dist/`                                       |
 | `npm run preview` | Serve the production build locally                                            |
+| `npm test`        | Run the unit tests once ([Vitest](https://vitest.dev/))                       |
+| `npm run test:watch` | Run the unit tests in watch mode                                           |
 
 ## Controls
 
@@ -58,6 +60,21 @@ Bundled samples and attribution live under **`public/audio/`**. See **`public/au
 The stalker uses a bundled **`public/models/UserMonster.glb`** (replace this file to swap the creature; keep the same path or update the loader in **`src/game/level1Monster.ts`**). Notes and redistribution reminder: **`public/models/CREDITS.txt`**.
 
 Wall art / textures may have their own **`public/textures/CREDITS.txt`** and **`public/wall-art/CREDITS.txt`**.
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — module map, per-frame data flow, and invariants.
+- [`AGENTS.md`](AGENTS.md) — commands and conventions for coding agents and contributors.
+
+## Testing
+
+Unit tests live next to their source as `src/game/*.test.ts` and run with [Vitest](https://vitest.dev/) in a node environment (no DOM, canvas, or WebAudio):
+
+```bash
+npm test
+```
+
+Covered areas include chunk building and streaming, collision, level derivation, RRT* path planning, wall-hang placement, ceiling fans, mirror performance wrapping, and URL query parsing.
 
 ## Deployment (GitHub Pages)
 

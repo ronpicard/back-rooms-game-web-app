@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { BackroomsMaterials } from "./materials";
 import { appendChunkFurniture } from "./chunkFurniture";
 import { appendCeilingFans } from "./ceilingFans";
+import { appendCeilingLightGlow } from "./ceilingLightGlow";
 import { appendWallMirrors } from "./wallMirrors";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 
@@ -772,6 +773,7 @@ function addCeilingLighting(
   litMat.emissiveIntensity = 1.75;
   pushDisposeMaterial(group, litMat);
   mergedPanels(litMat, false);
+  appendCeilingLightGlow(group, centers, sq, yLight - lightH * 0.5 - 0.014, litMat, 1.75);
   pushCeilingLitPanel(group, litMat, 1.75, seed);
   registerCeilingBlackoutMaterials(group, [litMat]);
   pushMonsterStrobeTarget(

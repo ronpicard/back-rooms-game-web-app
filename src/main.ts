@@ -30,6 +30,8 @@ import {
   level1ExitSouthInfillCollisionAABBs,
   level1ExitDoorPivotPosition,
 } from "./game/Level1World";
+import { objectiveOverlayText } from "./game/objectiveText";
+import { capRenderPixelRatio, verticalFovDegForAspect } from "./game/renderTuning";
 import { parseUnsignedIntQueryParam } from "./game/urlQuery";
 import { Level1HorrorAudio } from "./game/level1Audio";
 import {
@@ -318,8 +320,9 @@ const renderer = new THREE.WebGLRenderer({
   depth: true,
   logarithmicDepthBuffer: true,
 });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(capRenderPixelRatio(window.devicePixelRatio));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = false;
 
 const scene = new THREE.Scene();
@@ -328,14 +331,23 @@ scene.background = sceneBackgroundColor;
 scene.fog = new THREE.FogExp2(0xddd2b8, 0.036);
 
 const camera = new THREE.PerspectiveCamera(
-  72,
+  verticalFovDegForAspect(window.innerWidth / window.innerHeight),
   window.innerWidth / window.innerHeight,
   0.035,
   85,
 );
 camera.layers.disable(1);
 
-const screenComposer = new EffectComposer(renderer);
+/* MSAA on the composer target — the renderer's own antialias flag does not apply
+ * when rendering into an EffectComposer. */
+const composerSize = renderer.getDrawingBufferSize(new THREE.Vector2());
+const screenComposer = new EffectComposer(
+  renderer,
+  new THREE.WebGLRenderTarget(composerSize.x, composerSize.y, {
+    type: THREE.HalfFloatType,
+    samples: 4,
+  }),
+);
 screenComposer.addPass(new RenderPass(scene, camera));
 const liminalWarpPass = new ShaderPass(LiminalWarpShader);
 screenComposer.addPass(liminalWarpPass);
@@ -899,9 +911,10 @@ async function bootstrap(): Promise<void> {
   }
 
   function refreshObjectivesOverlay(): void {
-    if (hasKey) objectivesTextEl.textContent = "ESCAPE";
-    else if (exitDoorLockedDiscovered) objectivesTextEl.textContent = "find key";
-    else objectivesTextEl.textContent = "Find the exit";
+    objectivesTextEl.textContent = objectiveOverlayText(
+      hasKey,
+      exitDoorLockedDiscovered,
+    );
   }
 
   function hideEndScreens(): void {
@@ -1292,6 +1305,7 @@ async function bootstrap(): Promise<void> {
     const bw = Math.max(1, Math.floor(w * INTERNAL_RENDER_SCALE));
     const bh = Math.max(1, Math.floor(h * INTERNAL_RENDER_SCALE));
     camera.aspect = w / h;
+    camera.fov = verticalFovDegForAspect(camera.aspect);
     camera.updateProjectionMatrix();
     renderer.setSize(bw, bh, false);
     canvas.style.width = `${w}px`;

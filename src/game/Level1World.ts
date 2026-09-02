@@ -17,6 +17,7 @@ import {
   type CorridorWallMask,
 } from "./chunkBuilder";
 import { updateCeilingFanAnimations } from "./ceilingFans";
+import { syncCeilingLightGlow } from "./ceilingLightGlow";
 import type { DeskPhoneRecord } from "./deskPhoneRing";
 import type { DeskStaticMonitorRecord } from "./deskMonitorStatic";
 import type { ThoughtProbe } from "./thoughtOverlay";
@@ -343,6 +344,7 @@ export class Level1World {
         const ch = g.userData.chunk as { cx: number; cz: number };
         const seed = chunkRngSeed(ch.cx, ch.cz, this.layoutSeed);
         applyRoarIntroLightChaos(g, timeSec, seed);
+        syncCeilingLightGlow(g);
         updateCeilingFanAnimations(g, timeSec);
       }
       return;
@@ -358,6 +360,7 @@ export class Level1World {
         } else {
           applyCeilingGlobalBlackout(g);
         }
+        syncCeilingLightGlow(g);
         updateCeilingFanAnimations(g, timeSec);
       }
       return;
@@ -371,6 +374,7 @@ export class Level1World {
       } else {
         updateCeilingLightAnimations(g, timeSec, false);
       }
+      syncCeilingLightGlow(g);
       updateCeilingFanAnimations(g, timeSec);
     }
   }
